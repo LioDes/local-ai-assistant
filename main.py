@@ -1,6 +1,28 @@
 import sounddevice as sd
 import time
 import numpy as np
+import os
+# In code for the moment, in a .env later
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+import mlx_whisper
+
+def transcribe(myrecording: np.ndarray, whisper_tiny: bool=True, language: str | None = 'en') -> (str, str):
+    # TODO: CHeck language before transcription if is of bad quality
+    print("[INFO] Transcription started")
+
+    myrecording = myrecording[:,0]
+
+    if whisper_tiny:
+        print("[INFO] Using whisper tiny...")
+        transcription = mlx_whisper.transcribe(myrecording, path_or_hf_repo="mlx-community/whisper-tiny-mlx", verbose=None, language=language)
+    else:
+        print("[INFO] Using whisper large turbo...")
+        transcription = mlx_whisper.transcribe(myrecording, path_or_hf_repo="mlx-community/whisper-large-v3-turbo", verbose=None, language=language)
+
+    print(f"[INFO] Transcription finished, detected/set language: {transcription['language']}")
+
+    return transcription['text'], transcription['language']
+
 
 def setup_recorder(fs: int, channels: int):
     sd.default.samplerate = fs
@@ -8,15 +30,13 @@ def setup_recorder(fs: int, channels: int):
 
 
 def record_audio(fs: int, max_duration: float) -> np.ndarray:
-    print("[INFO] Start recording by pressing the Enter key.")
-    input()
+    input("[INFO] Start recording by pressing the Enter key.")
     print("[INFO] Recording started")
 
     start_time = time.monotonic()
     myrecording = sd.rec(int(max_duration * fs))
-    print("[INFO] Recording in progress, stop the recording by pressing the Enter key...")
 
-    input()
+    input("[INFO] Recording in progress, stop the recording by pressing the Enter key...")
     print("[INFO] Stop recording...")
     stop_time = time.monotonic()
     sd.stop()
@@ -33,14 +53,16 @@ def record_audio(fs: int, max_duration: float) -> np.ndarray:
 
 def main():
     fs = 16000
-    max_duration = 2  # seconds
+    max_duration = 60  # seconds
     channels = 1
 
     setup_recorder(fs, channels)
 
     myrecording = record_audio(fs, max_duration)
 
-    print(myrecording, myrecording.shape)
+    mytext, _ = transcribe(myrecording)
+
+    print(mytext)
 
 
 if __name__ == "__main__":
