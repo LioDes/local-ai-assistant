@@ -6,9 +6,29 @@ import os
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 import mlx_whisper
 from mlx_lm import load, generate
+from mlx_audio.tts.utils import load_model
 
 def setup_llm(model_path: str) -> tuple:
     return load(model_path)
+
+
+def setup_tts(model_path: str):
+    return load_model(model_path)
+
+
+def sythesise_audio(model, text: str) -> np.ndarray:
+    audio = []
+    fs = 24000
+
+    for result in model.generate(text, lang_code="b", voice="bm_daniel"):
+        audio.append(np.array(result.audio))
+    
+    return audio, fs
+
+
+def play_audio(audio: np.ndarray, fs: int):
+    sd.play(audio, fs)
+    sd.wait()
 
 
 def llm_inference(model, tokenizer, request: str, thinking: bool = False, max_tokens: int = 512) -> str:
@@ -96,8 +116,9 @@ def main():
     use_whisper_tiny = False
     enable_thinking = False
     model_path = "mlx-community/Qwen3-4B-4bit"
+    tts_path = "mlx-community/Kokoro-82M-bf16"
     max_tokens = 1024
-    debug = False
+    debug = True
 
     init_program(fs=fs, channels=channels, model_path=model_path)
     #model, tokenizer = init_program(fs=fs, channels=channels, model_path=model_path)
@@ -115,8 +136,19 @@ def main():
     model, tokenizer = setup_llm(model_path)
     print("[INFO] LLM set up.")
     answer = llm_inference(model, tokenizer, mytext, thinking=enable_thinking, max_tokens=max_tokens)
-    print(answer)
+    if debug:
+            print(f"[DEBUG] Generated text: {answer}")
 
+    tts_model = setup_tts(tts_path)
+    # TODO (refactor): this rebinds fs (16 kHz recording rate) to Kokoro's 24 kHz.    
+    # Harmless in one-shot mode, but in a loop the next record_audio() would trim with the wrong rate.
+    audio, fs = sythesise_audio(tts_model, answer)
+    audio = np.concatenate(audio)
+    if debug:
+        print(f"[DEBUG] Generated audio: {audio}")
+        print(f"[DEBUG] Number of generated chunks: {len(audio)}, generated max value: {np.abs(audio).max()}")
+
+    play_audio(audio, fs)
 
 if __name__ == "__main__":
     main()
