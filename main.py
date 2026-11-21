@@ -5,9 +5,35 @@ import os
 # In code for the moment, in a .env later
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 import mlx_whisper
+from mlx_lm import load, generate
 
-def transcribe(myrecording: np.ndarray, whisper_tiny: bool=True, language: str | None = 'en') -> (str, str):
-    # TODO: CHeck language before transcription if is of bad quality
+def setup_llm(model_path: str) -> tuple:
+    return load(model_path)
+
+
+def llm_inference(model, tokenizer, request: str, thinking: bool = False, max_tokens: int = 512) -> str:
+    print("[INFO] Model inference started...")
+
+    model_prompt = "You are a concise voice assistant. Answer in british english, with one or two sentences."
+
+    messages = [
+        {"role": "system", "content": model_prompt},
+        {"role": "user", "content": request},
+        ]
+    prompt = tokenizer.apply_chat_template(
+        messages, add_generation_prompt=True,
+        enable_thinking=thinking
+    )
+
+    print("[INFO] Answering query")
+    text = generate(model, tokenizer, prompt=prompt, max_tokens=max_tokens, verbose=None)
+    print("[INFO] Answer generated")
+
+    return text
+
+
+def transcribe(myrecording: np.ndarray, whisper_tiny: bool=True, language: str | None = 'en') -> tuple[str, str]:
+    # TODO: Check language before transcription if is of bad quality
     print("[INFO] Transcription started")
 
     myrecording = myrecording[:,0]
@@ -51,18 +77,45 @@ def record_audio(fs: int, max_duration: float) -> np.ndarray:
     return myrecording
 
 
+def init_program(fs: int, channels: int, model_path: str) -> tuple:
+    # TODO: Add the init of the whisper here and understand why I cannot 
+    # add the setup_llm yet
+    print("[INFO] Initialising the program...")
+    setup_recorder(fs, channels)
+    print("[INFO] Audio recorder set up.")
+    #model, tokenizer = setup_llm(model_path)
+    #print("[INFO] LLM set up.")
+
+    #return model, tokenizer
+
+
 def main():
     fs = 16000
     max_duration = 60  # seconds
     channels = 1
+    use_whisper_tiny = False
+    enable_thinking = False
+    model_path = "mlx-community/Qwen3-4B-4bit"
+    max_tokens = 1024
+    debug = False
 
-    setup_recorder(fs, channels)
+    init_program(fs=fs, channels=channels, model_path=model_path)
+    #model, tokenizer = init_program(fs=fs, channels=channels, model_path=model_path)
 
     myrecording = record_audio(fs, max_duration)
+    if debug:
+        print(f"[DEBUG] Recorded audio: {myrecording}, max value: {abs(myrecording).max()}")
 
-    mytext, _ = transcribe(myrecording)
+    mytext, _ = transcribe(myrecording, whisper_tiny=use_whisper_tiny)
+    if debug:
+        print(f"[DEBUG] Received text: {mytext}")
 
-    print(mytext)
+    # The following is here for the moment because it causes NaN in the recorder if it is setup 
+    # before recording the frame. This must be investigated for next steps (loop talking, refactoring)
+    model, tokenizer = setup_llm(model_path)
+    print("[INFO] LLM set up.")
+    answer = llm_inference(model, tokenizer, mytext, thinking=enable_thinking, max_tokens=max_tokens)
+    print(answer)
 
 
 if __name__ == "__main__":
