@@ -1,64 +1,153 @@
+"""Sound I/O: microphone recording and speaker playback.
+
+Recording uses a callback-based ``sd.InputStream`` rather than ``sd.rec``.
+``sd.rec`` preallocates an uninitialised buffer, and trimming it by wall-clock
+time returned samples the stream never wrote (NaN/garbage once memory was
+recycled). See ``docs/investigations/nan-in-recording.md``.
+"""
 import sounddevice as sd
 import numpy as np
 import sys
 import queue
 import threading
+from dataclasses import dataclass
+from typing import Any
+
+@dataclass(frozen=True)
+class AudioConfig:
+    """Audio I/O settings.
+
+    Attributes
+    ----------
+    fs_rec : int
+        Recording sample rate in Hz. Must match what the STT model expects
+        (16000 for Whisper).
+    fs_play : int
+        Playback sample rate in Hz. Must match the TTS model's output rate
+        (24000 for Kokoro), otherwise playback runs at the wrong speed and pitch.
+    channels : int
+        Number of input channels to record.
+    max_rec_duration : float
+        Maximum recording duration in seconds.
+
+    Raises
+    ------
+    ValueError
+        If a sample rate, the channel count or the duration is not positive.
+    """
+    fs_rec: int
+    fs_play: int
+    channels: int
+    max_rec_duration: float
+
+    def __post_init__(self) -> None:
+        if self.fs_rec <= 0 or self.fs_play <= 0:
+            raise ValueError("Sample rates must be positive.")
+        if self.channels < 1:
+            raise ValueError("channels must be at least 1.")
+        if self.max_rec_duration <= 0:
+            raise ValueError("max_rec_duration must be positive.")
+
+    @property
+    def max_samples_rec(self) -> int:
+        """Maximum number of samples per recording, from duration and rate."""
+        return int(self.max_rec_duration * self.fs_rec)
 
 
-def play_audio(audio: np.ndarray, fs: int) -> None:
-    sd.play(audio, fs)
-    sd.wait()
+class AudioHandler:
+    """Records audio from the default microphone and plays audio back.
+
+    Parameters
+    ----------
+    audio_config : AudioConfig
+        Sample rates, channel count and recording duration cap.
+    """
+    def __init__(self, audio_config: AudioConfig) -> None:
+        self.fs_rec = audio_config.fs_rec
+        self.fs_play = audio_config.fs_play
+        self.channels = audio_config.channels
+        self.max_samples_rec = audio_config.max_samples_rec
 
 
-def setup_recorder(fs: int, channels: int) -> None:
-    sd.default.samplerate = fs
-    sd.default.channels = channels
+    def play_audio(self, audio: np.ndarray) -> None:
+        """Play audio on the default output device and block until it finishes.
 
+        Parameters
+        ----------
+        audio : np.ndarray
+            Audio samples, shape ``(n_samples,)`` or ``(n_samples, channels)``,
+            sampled at ``fs_play``.
+        """
+        if len(audio) > 0:
+            sd.play(audio, self.fs_play)
+            sd.wait()
 
-def record_audio(fs: int, max_duration: float) -> np.ndarray:
-    input("[INFO] Start recording by pressing the Enter key.")
-    print("[INFO] Recording started")
+    def record_audio(self) -> np.ndarray:
+        """Record from the default microphone between two Enter presses.
 
-    q = queue.Queue()
-    stop = threading.Event()
-    myrecording = []
-    max_samples = int(max_duration * fs)
+        Blocks until Enter is pressed to start, then records until Enter is
+        pressed again or ``max_rec_duration`` is reached. The final duration
+        can slightly exceed the cap, by the few blocks still queued when the
+        stream closes.
 
-    def wait_for_enter() -> None:
-        input("[INFO] Recording in progress, stop the recording by pressing the Enter key...")
-        stop.set()
+        Returns
+        -------
+        np.ndarray
+            Recorded samples, shape ``(n_samples, channels)``, dtype float32,
+            sampled at ``fs_rec``. Shape ``(0, channels)`` if nothing was
+            recorded.
 
-    def callback(indata, frames, time, status):
-        """This is called (from a separate thread) for each audio block."""
-        if status:
-            print(status, file=sys.stderr)
-        q.put(indata.copy())
+        Notes
+        -----
+        If the duration cap ends the recording, the Enter-listening thread
+        stays blocked and takes the next Enter press (see TODO).
+        """
+        input("[INFO] Start recording by pressing the Enter key.")
+        print("[INFO] Recording started")
 
-    n_samples = 0
-    with sd.InputStream(samplerate=fs, callback=callback):
-        threading.Thread(target=wait_for_enter, daemon=True).start()
+        myrecording = []
+        n_samples = 0
+        q = queue.Queue()
+        stop = threading.Event()
 
-        while not stop.is_set() and n_samples < max_samples:
+        def wait_for_enter() -> None:
+            """Block on stdin and signal the recording loop to stop on Enter."""
+            input("[INFO] Recording in progress, stop the recording by pressing the Enter key...")
+            stop.set()
+
+        def callback(indata: np.ndarray, _frames: int, _time: Any, status: sd.CallbackFlags) -> None:
+            """Called from PortAudio's thread for each block; queues a copy of it.
+
+            ``indata`` is reused by PortAudio after return, so it must be copied.
+            """
+            if status:
+                print(status, file=sys.stderr)
+            q.put(indata.copy())
+
+        with sd.InputStream(samplerate=self.fs_rec, channels=self.channels, callback=callback):
+            threading.Thread(target=wait_for_enter, daemon=True).start()
+
+            while not stop.is_set() and n_samples < self.max_samples_rec:
+                try:
+                    block = q.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+
+                myrecording.append(block)
+                n_samples += len(block)
+
+            print("[INFO] Stop recording...")
+
+        while True:
             try:
-                block = q.get(timeout=0.1)
+                block = q.get_nowait()
+                myrecording.append(block)
+                n_samples += len(block)
             except queue.Empty:
-                continue
+                break
 
-            myrecording.append(block)
-            n_samples += len(block)
+        print(
+            f"[INFO] Recording stopped, duration: {n_samples/self.fs_rec:.2f}s."
+        )
 
-        print("[INFO] Stop recording...")
-
-    while True:
-        try:
-            block = q.get_nowait()
-            myrecording.append(block)
-            n_samples += len(block)
-        except queue.Empty:
-            break
-
-    print(
-        f"[INFO] Recording stopped, duration: {n_samples/fs:.2f}s."
-    )
-
-    return np.concatenate(myrecording) if len(myrecording) != 0 else np.array([])
+        return np.concatenate(myrecording) if len(myrecording) != 0 else np.zeros([0, self.channels], dtype=np.float32)

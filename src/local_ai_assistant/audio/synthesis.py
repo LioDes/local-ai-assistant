@@ -1,19 +1,106 @@
+"""Text-to-speech: turns text into audio with Kokoro via mlx-audio.
+
+The model's output sample rate (24 kHz for Kokoro) must match
+``AudioConfig.fs_play`` for correct playback.
+"""
+from dataclasses import dataclass
+
 import numpy as np
-from mlx.nn import Module
 from mlx_audio.tts.utils import load_model
 
-def setup_tts(model_path: str) -> Module:
-    model = load_model(model_path)
-    _ = sythesise_audio(model=model, text="Hello.")
 
-    return model
+# Kokoro language codes: a=American English, b=British English, e=Spanish,
+# f=French, h=Hindi, i=Italian, j=Japanese, p=Brazilian Portuguese, z=Mandarin.
+KOKORO_LANGUAGE_CODES = frozenset({"a", "b", "e", "f", "h", "i", "j", "p", "z"})
 
 
-def sythesise_audio(model: Module, text: str) -> tuple[list[np.ndarray], int]:
-    audio = []
-    fs = 24000
+@dataclass(frozen=True)
+class TTSConfig:
+    """Text-to-speech settings.
 
-    for result in model.generate(text, lang_code="b", voice="bm_daniel"):
-        audio.append(np.array(result.audio))
+    Attributes
+    ----------
+    tts_path : str
+        Hugging Face repo or local path of the TTS model.
+    language_code : str
+        Kokoro language code (see ``KOKORO_LANGUAGE_CODES``), e.g. ``"b"``
+        for British English.
+    voice : str
+        Kokoro voice name, e.g. ``"bm_daniel"``. Its first letter must match
+        ``language_code``.
 
-    return audio, fs
+    Raises
+    ------
+    ValueError
+        If a field is empty, the language code is unknown, or the voice does
+        not match the language code.
+
+    Notes
+    -----
+    The language and voice checks are Kokoro-specific.
+    """
+    tts_path: str
+    language_code: str
+    voice: str
+
+    def __post_init__(self) -> None:
+        if not self.tts_path:
+            raise ValueError("tts_path must not be empty.")
+        if self.language_code not in KOKORO_LANGUAGE_CODES:
+            raise ValueError(
+                f"Unknown language_code {self.language_code!r}, "
+                f"expected one of {sorted(KOKORO_LANGUAGE_CODES)}."
+            )
+        if not self.voice:
+            raise ValueError("voice must not be empty.")
+        if self.voice[0] != self.language_code:
+            raise ValueError(
+                f"Voice {self.voice!r} does not match language_code "
+                f"{self.language_code!r} (Kokoro voice names start with their language code)."
+            )
+
+
+class TextToSpeech:
+    """Loads a TTS model and synthesises speech from text.
+
+    The model is loaded and warmed up at construction, so the first real
+    call is not slowed down by lazy pipeline initialisation.
+
+    Parameters
+    ----------
+    tts_config : TTSConfig
+        Model path, language code and voice.
+    """
+
+    def __init__(self, tts_config: TTSConfig) -> None:
+        self.model = load_model(tts_config.tts_path)
+        self.language_code = tts_config.language_code
+        self.voice = tts_config.voice
+        # Run the synthesise pipeline once since it is a lazy init
+        # The first call is slower than the next ones
+        _ = self.synthesise_audio(text="Hello.")
+
+    def synthesise_audio(self, text: str) -> np.ndarray:
+        """Synthesise speech for the given text.
+
+        Parameters
+        ----------
+        text : str
+            Text to speak.
+
+        Returns
+        -------
+        np.ndarray
+            Mono audio, shape ``(n_samples,)``, at the model's sample rate
+            (24 kHz for Kokoro). Shape ``(0,)`` if no audio was generated.
+        """
+        audio = []
+
+        for result in self.model.generate(text,
+                                          lang_code=self.language_code,
+                                          voice=self.voice):
+            audio.append(np.array(result.audio))
+
+        if audio:
+            return np.concatenate(audio)
+        return np.empty((0,), dtype=np.float32)

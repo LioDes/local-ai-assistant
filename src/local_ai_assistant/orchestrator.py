@@ -1,67 +1,68 @@
 import numpy as np
 
-import local_ai_assistant.audio.sound as sound
-import local_ai_assistant.audio.synthesis as synthesis
+from local_ai_assistant.audio.sound import AudioConfig, AudioHandler
+from local_ai_assistant.audio.synthesis import TTSConfig, TextToSpeech
 import local_ai_assistant.audio.transcription as transcription
 import local_ai_assistant.llm as llm
 
-def init_program(fs: int, channels: int, model_paths: dict) -> dict:
+def init_program(audio_config: AudioConfig, tts_config: TTSConfig, model_paths: dict) -> dict:
     print("[INFO] Initialising the program...")
-    sound.setup_recorder(fs, channels)
+    audio_handler = AudioHandler(audio_config)
     print("[INFO] Audio recorder set up.")
     transcription.init_stt(model_paths['stt_path'])
     print("[INFO] Speech-To-Text set up.")
     llm_model = llm.setup_llm(model_paths['llm_path'])
     print("[INFO] LLM set up.")
-    tts_model = synthesis.setup_tts(model_paths['tts_path'])
+    tts_handler = TextToSpeech(tts_config)
     print("[INFO] Text-To-Speech set up.")
     
-    models = {
-        "tts_model": tts_model,
+    objects = {
+        "audio_handler": audio_handler,
+        "tts_handler": tts_handler,
         "llm_model": llm_model, # (model, tokenizer)
         # Add other needed models here
     }
-    return models
+    return objects
 
 
 def main() -> None:
-    fs = 16000
-    max_duration = 60  # seconds
-    channels = 1
+
+    audio_config = AudioConfig(fs_rec=16000, fs_play=24000, channels=1, max_rec_duration=60)
+    tts_config = TTSConfig(tts_path="mlx-community/Kokoro-82M-bf16", language_code="b", voice="bm_daniel")
+    
     enable_thinking = False
     max_tokens = 1024
     debug = True
     model_paths = {
         "stt_path": "mlx-community/whisper-large-v3-turbo", #"mlx-community/whisper-tiny-mlx"
         "llm_path": "mlx-community/Qwen3-4B-4bit",
-        "tts_path": "mlx-community/Kokoro-82M-bf16",
     }
 
-    models = init_program(fs=fs, channels=channels, model_paths=model_paths)
+    objects = init_program(audio_config=audio_config, tts_config=tts_config, model_paths=model_paths)
+    audio_handler = objects["audio_handler"]
+    tts_handler = objects["tts_handler"]
     
-    myrecording = sound.record_audio(fs, max_duration)
-    
+    myrecording = audio_handler.record_audio()
+    # TODO (loop): if the recording is empty, skip the rest of the turn (continue).
+
     if debug:
-        print(f"[DEBUG] Recorded audio: {myrecording}, max value: {abs(myrecording).max()}, non zero duration: {np.flatnonzero(myrecording)[-1] / fs:.2f}s.")
+        print(f"[DEBUG] Recorded audio: {myrecording}, max value: {abs(myrecording).max()}, non zero duration: {np.flatnonzero(myrecording)[-1] / audio_handler.fs_rec:.2f}s.")
 
     mytext, _ = transcription.transcribe(myrecording, model_path=model_paths["stt_path"])
     if debug:
         print(f"[DEBUG] Received text: {mytext}")
 
-    answer = llm.llm_inference(models['llm_model'], mytext, thinking=enable_thinking, max_tokens=max_tokens)
+    answer = llm.llm_inference(objects['llm_model'], mytext, thinking=enable_thinking, max_tokens=max_tokens)
     if debug:
         print(f"[DEBUG] Generated text: {answer}")
 
-    # TODO (refactor): this rebinds fs from the 16 kHz recording rate to Kokoro's 24 kHz.
-    # Harmless in one-shot mode, but in a loop the next record_audio() would open the
-    # stream at 24 kHz and send audio at the wrong rate to Whisper.
-    audio, fs = synthesis.sythesise_audio(models["tts_model"], answer)
-    audio = np.concatenate(audio)
+    audio = tts_handler.synthesise_audio(answer)
     if debug:
         print(f"[DEBUG] Generated audio: {audio}")
-        print(f"[DEBUG] Number of generated chunks: {len(audio)}, generated max value: {np.abs(audio).max()}")
+        if len(audio) > 0:
+            print(f"[DEBUG] Number of generated samples: {len(audio)}, generated max value: {np.abs(audio).max()}")
 
-    sound.play_audio(audio, fs)
+    audio_handler.play_audio(audio)
 
 
 if __name__ == "__main__":
