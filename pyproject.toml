@@ -3,7 +3,7 @@ name = "local-ai-assistant"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     "misaki[en]",
     "mlx-audio",
@@ -13,3 +13,10 @@ dependencies = [
     "scipy",
     "sounddevice",
 ]
+
+[build-system]
+requires = ["setuptools >= 77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project.scripts]
+run-agent = "local_ai_assistant.orchestrator:main"
