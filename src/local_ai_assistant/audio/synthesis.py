@@ -3,7 +3,10 @@ from mlx.nn import Module
 from mlx_audio.tts.utils import load_model
 
 def setup_tts(model_path: str) -> Module:
-    return load_model(model_path)
+    model = load_model(model_path)
+    #_ = sythesise_audio(model=model, text="Hello.")
+
+    return model
 
 
 def sythesise_audio(model: Module, text: str) -> tuple[list[np.ndarray], int]:
