@@ -6,8 +6,9 @@ def setup_llm(model_path: str) -> tuple[Module, TokenizerWrapper]:
     return load(model_path)
 
 
-def llm_inference(model: Module, tokenizer: TokenizerWrapper, request: str, thinking: bool = False, max_tokens: int = 512) -> str:
+def llm_inference(models: tuple[Module, TokenizerWrapper], request: str, thinking: bool = False, max_tokens: int = 512) -> str:
     print("[INFO] Model inference started...")
+    (model, tokenizer) = models
 
     model_prompt = "You are a concise voice assistant. Answer in british english, with one or two sentences."
 
