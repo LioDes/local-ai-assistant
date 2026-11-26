@@ -8,9 +8,16 @@ from string import Template
 
 from mlx_lm import load, generate
 
-# System prompt template. $AI_NAME is replaced by LLMConfig.ai_name.
+STOP_WORD = "close_conversation"
+
+# System prompt template:
+#     - $AI_NAME is replaced by LLMConfig.ai_name
+#     - $STOP_WORD is replaced by STOP_WORD
 SYSTEM_PROMPT = """You are $AI_NAME, a concise voice assistant. Answer in British English, with one or two sentences.
+
+If the user asks you to stop, end the conversation or say goodbye, return only the word: $STOP_WORD
 """
+
 
 @dataclass(frozen=True)
 class LLMConfig:
@@ -74,7 +81,7 @@ class LargeLanguageModel:
         self.thinking = llm_config.thinking
         self.verbose = llm_config.verbose
         self.max_tokens = llm_config.max_tokens
-        self.system_prompt = Template(SYSTEM_PROMPT).substitute(AI_NAME=llm_config.ai_name)
+        self.system_prompt = Template(SYSTEM_PROMPT).substitute(AI_NAME=llm_config.ai_name, STOP_WORD=STOP_WORD)
         self.model, self.tokenizer = load(llm_config.model_path)
         self.reset_conversation()
 
@@ -127,3 +134,7 @@ class LargeLanguageModel:
         print("[INFO] Answer added to conversation history")
 
         return text
+
+    def is_stop_request(self, answer: str) -> bool:
+        """Return True if the answer signals that the user asked to end the conversation."""
+        return STOP_WORD in answer.strip().lower()

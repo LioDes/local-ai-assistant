@@ -75,15 +75,24 @@ class Orchestrator:
         self.tts_handler = TextToSpeech(config.tts)
         print("[INFO] Text-To-Speech set up.")
 
-    def run_iteration(self) -> None:
+    def run_iteration(self) -> bool:
         """Run one conversation turn.
 
         Records the user (Enter to start and stop), transcribes the
         recording, generates an answer with the conversation history as
         context, then synthesises and plays it. Blocks until playback ends.
+        Empty recordings and empty transcriptions skip the rest of the turn.
+
+        Returns
+        -------
+        bool
+            True if the user asked to end the conversation, False otherwise.
         """
         myrecording = self.audio_handler.record_audio()
-        # TODO (loop): if the recording is empty, skip the rest of the turn (return).
+
+        if len(myrecording) == 0:
+            print("[INFO] Empty recording, skipping turn.")
+            return False
 
         if self.debug:
             print(f"[DEBUG] Recorded audio: {myrecording}, max value: {np.abs(myrecording).max()}, non zero duration: {np.flatnonzero(myrecording)[-1] / self.audio_handler.fs_rec:.2f}s.")
@@ -91,10 +100,17 @@ class Orchestrator:
         mytext, _ = self.stt_handler.transcribe(myrecording)
         if self.debug:
             print(f"[DEBUG] Received text: {mytext}")
+        if not mytext.strip():
+            print("[INFO] Empty transcription, skipping turn.")
+            return False
 
         answer = self.llm_handler.generate_answer(mytext)
         if self.debug:
             print(f"[DEBUG] Generated text: {answer}")
+
+        stop_conversation = self.llm_handler.is_stop_request(answer)
+        if stop_conversation:
+            answer = "Goodbye, I'll wait for your next call Sir!"
 
         audio = self.tts_handler.synthesise_audio(answer)
         if self.debug:
@@ -103,6 +119,22 @@ class Orchestrator:
                 print(f"[DEBUG] Number of generated samples: {len(audio)}, generated max value: {np.abs(audio).max()}")
 
         self.audio_handler.play_audio(audio)
+
+        return stop_conversation
+
+    def run(self) -> None:
+        """Greet the user, then run conversation turns until asked to stop.
+
+        The loop ends when the LLM signals a stop request or on Ctrl+C.
+        """
+        audio = self.tts_handler.synthesise_audio("What can I do for you Lionel?")
+        self.audio_handler.play_audio(audio)
+
+        try:
+            while not self.run_iteration():
+                pass
+        except KeyboardInterrupt:
+            print("\n[INFO] Interrupted, closing the conversation.")
 
 
 def main() -> None:
@@ -144,7 +176,7 @@ def main() -> None:
 
     orchestrator = Orchestrator(config=config)
 
-    orchestrator.run_iteration()
+    orchestrator.run()
 
 
 if __name__ == "__main__":
