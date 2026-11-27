@@ -10,7 +10,9 @@ dependencies = [
     "mlx-lm",
     "mlx-whisper",
     "numpy",
+    "onnxruntime",
     "scipy",
+    "silero-vad",
     "sounddevice",
 ]
 

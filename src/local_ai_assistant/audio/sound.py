@@ -5,13 +5,15 @@ Recording uses a callback-based ``sd.InputStream`` rather than ``sd.rec``.
 time returned samples the stream never wrote (NaN/garbage once memory was
 recycled). See ``docs/investigations/nan-in-recording.md``.
 """
-import sounddevice as sd
-import numpy as np
-import sys
-import queue
-import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
+import sys
+import threading
 from typing import Any
+import queue
+
+import numpy as np
+import sounddevice as sd
 
 @dataclass(frozen=True)
 class AudioConfig:
@@ -151,3 +153,28 @@ class AudioHandler:
         )
 
         return np.concatenate(myrecording) if len(myrecording) != 0 else np.zeros([0, self.channels], dtype=np.float32)
+
+    def stream_chunks(self, block_size: int) -> Iterator[np.ndarray]:
+        q = queue.Queue()
+
+        def callback(indata: np.ndarray, _frames: int, _time: Any, status: sd.CallbackFlags) -> None:
+            """Called from PortAudio's thread for each block; queues a copy of it.
+
+            ``indata`` is reused by PortAudio after return, so it must be copied.
+            """
+            if status:
+                print(status, file=sys.stderr)
+            q.put(indata.copy())
+
+        print("[INFO] Stream opened...")
+
+        with sd.InputStream(samplerate=self.fs_rec, channels=self.channels, 
+                            blocksize=block_size, callback=callback):
+            while True:
+                try:
+                    block = q.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+
+                yield block
+    
