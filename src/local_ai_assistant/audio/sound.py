@@ -155,6 +155,29 @@ class AudioHandler:
         return np.concatenate(myrecording) if len(myrecording) != 0 else np.zeros([0, self.channels], dtype=np.float32)
 
     def stream_chunks(self, block_size: int) -> Iterator[np.ndarray]:
+        """Stream microphone audio in fixed-size blocks.
+
+        Opens the input stream once and yields blocks until the caller stops
+        iterating, which closes the stream.
+
+        Parameters
+        ----------
+        block_size : int
+            Number of samples per block (e.g. 512 for Silero VAD at 16 kHz).
+
+        Yields
+        ------
+        np.ndarray
+            Consecutive blocks, shape ``(block_size, channels)``, float32,
+            sampled at ``fs_rec``.
+
+        Notes
+        -----
+        The stream stays open as long as the generator is alive. Iterate over
+        it directly (``for block in handler.stream_chunks(...)``), or close it
+        explicitly, so the microphone is not left open, for example during
+        playback.
+        """
         q = queue.Queue()
 
         def callback(indata: np.ndarray, _frames: int, _time: Any, status: sd.CallbackFlags) -> None:
@@ -168,7 +191,7 @@ class AudioHandler:
 
         print("[INFO] Stream opened...")
 
-        with sd.InputStream(samplerate=self.fs_rec, channels=self.channels, 
+        with sd.InputStream(samplerate=self.fs_rec, channels=self.channels,
                             blocksize=block_size, callback=callback):
             while True:
                 try:
@@ -177,4 +200,3 @@ class AudioHandler:
                     continue
 
                 yield block
-    

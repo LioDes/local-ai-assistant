@@ -14,11 +14,20 @@ dependencies = [
     "scipy",
     "silero-vad",
     "sounddevice",
+    "torch>=2.15.0",
 ]
 
 [build-system]
 requires = ["setuptools >= 77.0.3"]
 build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [project.scripts]
 run-agent = "local_ai_assistant.orchestrator:main"
