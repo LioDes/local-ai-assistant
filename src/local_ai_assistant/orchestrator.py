@@ -11,6 +11,7 @@ import numpy as np
 from local_ai_assistant.audio.sound import AudioConfig, AudioHandler
 from local_ai_assistant.audio.synthesis import TTSConfig, TextToSpeech
 from local_ai_assistant.audio.transcription import STTConfig, SpeechToText
+from local_ai_assistant.audio.vad import VADConfig, VADHandler
 from local_ai_assistant.llm import LLMConfig, LargeLanguageModel
 
 
@@ -21,7 +22,10 @@ class OrchestratorConfig:
     Attributes
     ----------
     audio : AudioConfig
-        Recording and playback settings. ``fs_rec`` must match ``stt.fs``.
+        Recording and playback settings. ``fs_rec`` must match ``stt.fs``
+        and, when ``use_vad`` is True, ``vad.fs``.
+    vad : VADConfig
+        Voice activity detection settings, used when ``use_vad`` is True.
     stt : STTConfig
         Speech-to-text settings.
     llm : LLMConfig
@@ -29,14 +33,19 @@ class OrchestratorConfig:
     tts : TTSConfig
         Text-to-speech settings. The model's output rate must match
         ``audio.fs_play``.
+    use_vad : bool
+        If True, recording starts and stops automatically on speech (VAD).
+        If False, recording starts and stops with the Enter key.
     debug : bool
         If True, prints intermediate results (audio statistics, transcribed
         and generated text) at each step of a turn.
     """
     audio: AudioConfig
+    vad: VADConfig
     stt: STTConfig
     llm: LLMConfig
     tts: TTSConfig
+    use_vad: bool
     debug: bool
 
 
@@ -61,13 +70,18 @@ class Orchestrator:
         Generates the answer and keeps the conversation history.
     tts_handler : TextToSpeech
         Synthesises the answer.
+    vad_handler : VADHandler
+        Detects speech in the microphone stream and returns each utterance.
     """
     def __init__(self, config: OrchestratorConfig) -> None:
         print("[INFO] Initialising the program...")
         self.debug = config.debug
+        self.use_vad = config.use_vad
 
         self.audio_handler = AudioHandler(config.audio)
         print("[INFO] Audio recorder & player set up.")
+        self.vad_handler = VADHandler(config.vad)
+        print("[INFO] VAD set up.")
         self.stt_handler = SpeechToText(config.stt)
         print("[INFO] Speech-To-Text set up.")
         self.llm_handler = LargeLanguageModel(config.llm)
@@ -78,17 +92,23 @@ class Orchestrator:
     def run_iteration(self) -> bool:
         """Run one conversation turn.
 
-        Records the user (Enter to start and stop), transcribes the
-        recording, generates an answer with the conversation history as
-        context, then synthesises and plays it. Blocks until playback ends.
-        Empty recordings and empty transcriptions skip the rest of the turn.
+        Records the user, transcribes the recording, generates an answer
+        with the conversation history as context, then synthesises and
+        plays it. Blocks until playback ends. With ``use_vad``, recording
+        starts on speech and stops after a silence; otherwise it starts and
+        stops with the Enter key. Empty recordings and empty transcriptions
+        skip the rest of the turn.
 
         Returns
         -------
         bool
             True if the user asked to end the conversation, False otherwise.
         """
-        myrecording = self.audio_handler.record_audio()
+        if self.use_vad:
+            myrecording = self.vad_handler.record_stream(audio_handler=self.audio_handler)
+        else:
+            myrecording = self.audio_handler.record_audio()
+        print(f"[INFO] Recording complete, duration: {len(myrecording)/self.audio_handler.fs_rec:.2f}s., shape: {myrecording.shape}")
 
         if len(myrecording) == 0:
             print("[INFO] Empty recording, skipping turn.")
@@ -127,7 +147,7 @@ class Orchestrator:
 
         The loop ends when the LLM signals a stop request or on Ctrl+C.
         """
-        audio = self.tts_handler.synthesise_audio("What can I do for you Lionel?")
+        audio = self.tts_handler.synthesise_audio("What can I do for you Sir?")
         self.audio_handler.play_audio(audio)
 
         try:
@@ -136,6 +156,8 @@ class Orchestrator:
         except KeyboardInterrupt:
             print("\n[INFO] Interrupted, closing the conversation.")
 
+        print("[INFO] Conversation closed, exiting program...")
+
 
 def main() -> None:
     """CLI entry point: build the configuration and run the assistant.
@@ -143,7 +165,8 @@ def main() -> None:
     Settings are defined here for now and will move to a ``.env`` file.
     """
     # General parameters
-    debug = True
+    debug = False
+    use_vad = True
     # STT parameters
     stt_path = "mlx-community/whisper-large-v3-turbo" # Other tested stt path: "mlx-community/whisper-tiny-mlx"
     stt_language = "en"
@@ -157,7 +180,15 @@ def main() -> None:
     # TTS parameters
     tts_path = "mlx-community/Kokoro-82M-bf16"
     tts_language_code = "b"
-    tts_voice = "bm_daniel"
+    tts_voice = "bf_alice" #"bm_daniel"
+    # VAD parameters
+    # max_rec_duration & fs are declared below
+    prob_up = 0.5
+    prob_down = 0.3
+    time_chunk_ms = 32
+    time_up_ms = 200
+    time_down_ms = 600
+    time_rolling_ms = 300
 
     # Declare Gen AI configs before audio to get correct fs
     stt_config = STTConfig(model_path=stt_path, language=stt_language, verbose=stt_verbose)
@@ -171,8 +202,17 @@ def main() -> None:
     fs_play = 24000
 
     audio_config = AudioConfig(fs_rec=fs_rec, fs_play=fs_play, channels=channels, max_rec_duration=max_rec_duration)
+    vad_config = VADConfig(prob_up=prob_up,
+                           prob_down=prob_down,
+                           time_chunk_ms=time_chunk_ms,
+                           time_up_ms=time_up_ms,
+                           time_down_ms=time_down_ms,
+                           time_rolling_ms=time_rolling_ms,
+                           max_rec_duration=max_rec_duration,
+                           fs=fs_rec, debug=debug
+                           )
 
-    config = OrchestratorConfig(audio=audio_config, stt=stt_config, llm=llm_config, tts=tts_config, debug=debug)
+    config = OrchestratorConfig(audio=audio_config, vad=vad_config, stt=stt_config, llm=llm_config, tts=tts_config, use_vad=use_vad, debug=debug)
 
     orchestrator = Orchestrator(config=config)
 
