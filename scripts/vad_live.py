@@ -23,7 +23,7 @@ def main() -> None:
     fs = 16000
     debug = True
 
-    audio_config = AudioConfig(fs_rec=fs, fs_play=24000, channels=1, max_rec_duration=512/16000)
+    audio_config = AudioConfig(fs_rec=fs, channels=1, max_rec_duration=512/16000)
     vad_config = VADConfig(prob_up=prob_up,
                            prob_down=prob_down,
                            time_chunk_ms=time_chunk_ms,

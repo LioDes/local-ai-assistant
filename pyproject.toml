@@ -1,9 +1,9 @@
 [project]
 name = "local-ai-assistant"
 version = "0.1.0"
-description = "Add your description here"
+description = "Fully local voice assistant for Apple Silicon: Silero VAD, Whisper STT, a local LLM and Kokoro TTS, all on-device."
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.12"
 dependencies = [
     "misaki[en]",
     "mlx-audio",
@@ -11,7 +11,6 @@ dependencies = [
     "mlx-whisper",
     "numpy",
     "onnxruntime",
-    "scipy",
     "silero-vad",
     "sounddevice",
     "torch>=2.15.0",

@@ -31,8 +31,7 @@ class OrchestratorConfig:
     llm : LLMConfig
         Language model settings.
     tts : TTSConfig
-        Text-to-speech settings. The model's output rate must match
-        ``audio.fs_play``.
+        Text-to-speech settings. Playback uses the model's output rate.
     use_vad : bool
         If True, recording starts and stops automatically on speech (VAD).
         If False, recording starts and stops with the Enter key.
@@ -138,7 +137,7 @@ class Orchestrator:
             if len(audio) > 0:
                 print(f"[DEBUG] Number of generated samples: {len(audio)}, generated max value: {np.abs(audio).max()}")
 
-        self.audio_handler.play_audio(audio)
+        self.audio_handler.play_audio(audio, self.tts_handler.fs)
 
         return stop_conversation
 
@@ -148,7 +147,7 @@ class Orchestrator:
         The loop ends when the LLM signals a stop request or on Ctrl+C.
         """
         audio = self.tts_handler.synthesise_audio("What can I do for you Sir?")
-        self.audio_handler.play_audio(audio)
+        self.audio_handler.play_audio(audio, self.tts_handler.fs)
 
         try:
             while not self.run_iteration():
@@ -199,9 +198,8 @@ def main() -> None:
     max_rec_duration = 60
     channels = 1
     fs_rec = stt_config.fs
-    fs_play = 24000
 
-    audio_config = AudioConfig(fs_rec=fs_rec, fs_play=fs_play, channels=channels, max_rec_duration=max_rec_duration)
+    audio_config = AudioConfig(fs_rec=fs_rec, channels=channels, max_rec_duration=max_rec_duration)
     vad_config = VADConfig(prob_up=prob_up,
                            prob_down=prob_down,
                            time_chunk_ms=time_chunk_ms,

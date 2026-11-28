@@ -24,9 +24,6 @@ class AudioConfig:
     fs_rec : int
         Recording sample rate in Hz. Must match what the STT model expects
         (16000 for Whisper).
-    fs_play : int
-        Playback sample rate in Hz. Must match the TTS model's output rate
-        (24000 for Kokoro), otherwise playback runs at the wrong speed and pitch.
     channels : int
         Number of input channels to record.
     max_rec_duration : float
@@ -35,16 +32,15 @@ class AudioConfig:
     Raises
     ------
     ValueError
-        If a sample rate, the channel count or the duration is not positive.
+        If the sample rate, the channel count or the duration is not positive.
     """
     fs_rec: int
-    fs_play: int
     channels: int
     max_rec_duration: float
 
     def __post_init__(self) -> None:
-        if self.fs_rec <= 0 or self.fs_play <= 0:
-            raise ValueError("Sample rates must be positive.")
+        if self.fs_rec <= 0:
+            raise ValueError("fs_rec must be positive.")
         if self.channels < 1:
             raise ValueError("channels must be at least 1.")
         if self.max_rec_duration <= 0:
@@ -62,26 +58,27 @@ class AudioHandler:
     Parameters
     ----------
     audio_config : AudioConfig
-        Sample rates, channel count and recording duration cap.
+        Recording sample rate, channel count and recording duration cap.
     """
     def __init__(self, audio_config: AudioConfig) -> None:
         self.fs_rec = audio_config.fs_rec
-        self.fs_play = audio_config.fs_play
         self.channels = audio_config.channels
         self.max_samples_rec = audio_config.max_samples_rec
 
 
-    def play_audio(self, audio: np.ndarray) -> None:
+    def play_audio(self, audio: np.ndarray, fs: int) -> None:
         """Play audio on the default output device and block until it finishes.
 
         Parameters
         ----------
         audio : np.ndarray
-            Audio samples, shape ``(n_samples,)`` or ``(n_samples, channels)``,
-            sampled at ``fs_play``.
+            Audio samples, shape ``(n_samples,)`` or ``(n_samples, channels)``.
+        fs : int
+            Sample rate of ``audio`` in Hz. Must be the rate the audio was
+            generated at, otherwise playback runs at the wrong speed and pitch.
         """
         if len(audio) > 0:
-            sd.play(audio, self.fs_play)
+            sd.play(audio, fs)
             sd.wait()
 
     def record_audio(self) -> np.ndarray:

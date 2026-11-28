@@ -1,7 +1,7 @@
 """Text-to-speech: turns text into audio with Kokoro via mlx-audio.
 
-The model's output sample rate (24 kHz for Kokoro) must match
-``AudioConfig.fs_play`` for correct playback.
+The output sample rate is read from the loaded model (24 kHz for Kokoro)
+and exposed as ``TextToSpeech.fs`` for playback.
 """
 from dataclasses import dataclass
 
@@ -70,10 +70,15 @@ class TextToSpeech:
     ----------
     tts_config : TTSConfig
         Model path, language code and voice.
-    """
 
+    Attributes
+    ----------
+    fs : int
+        Output sample rate in Hz, read from the loaded model (24000 for Kokoro).
+    """
     def __init__(self, tts_config: TTSConfig) -> None:
         self.model = load_model(tts_config.tts_path)
+        self.fs = self.model.sample_rate
         self.language_code = tts_config.language_code
         self.voice = tts_config.voice
         # Run the synthesise pipeline once since it is a lazy init

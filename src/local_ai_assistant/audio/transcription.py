@@ -100,5 +100,6 @@ class SpeechToText:
         print("[INFO] Transcription started")
         audio = audio[:,0]
         transcription = mlx_whisper.transcribe(audio, path_or_hf_repo=self.model_path, verbose=self.verbose, language=self.language)
-        print(f"[INFO] Transcription finished, detected/set language: {transcription['language']}")
+        source = "detected" if self.language is None else "set"
+        print(f"[INFO] Transcription finished, language: {transcription['language']} ({source})")
         return transcription['text'], transcription['language']
