@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - YYYY-MM-DD
+
+First working version: a fully local voice assistant on macOS (Apple Silicon).
+
+### Added
+- Voice pipeline: microphone → speech-to-text (mlx-whisper) → LLM (mlx-lm, Qwen3-4B) → text-to-speech (Kokoro via mlx-audio) → speaker.
+- Voice activity detection with Silero VAD (ONNX) and a state machine (hysteresis thresholds, pre-roll, end-of-speech silence, duration cap), so turns start and stop hands-free.
+- Continuous conversation loop with history across turns, and a spoken stop request ("goodbye") to end it.
+- Enter-key recording fallback (`use_vad = False`) for debugging.
+- Validated, frozen configuration dataclasses for every component.
+- Model warm-up at startup, so the first turn is as fast as the following ones.
+- Offline mode by default (`HF_HUB_OFFLINE=1`).
+- `scripts/vad_live.py` for tuning the VAD on the live microphone.
+- Unit tests for the VAD configuration and state machine (`uv run pytest`).
