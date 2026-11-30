@@ -9,6 +9,7 @@ tested on its own.
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
+import logging
 import math
 
 import numpy as np
@@ -19,6 +20,8 @@ from local_ai_assistant.audio.sound import AudioHandler
 
 # Silero VAD only supports these sample rates, each with a fixed chunk size (32 ms).
 SILERO_CHUNK_SIZES = {8000: 256, 16000: 512}
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -48,8 +51,6 @@ class VADConfig:
         of chunks.
     fs : int
         Sample rate in Hz (8000 or 16000).
-    debug : bool
-        If True, prints debug messages.
 
     Raises
     ------
@@ -66,7 +67,6 @@ class VADConfig:
     time_rolling_ms: int
     max_rec_duration: float
     fs: int
-    debug: bool
 
     def __post_init__(self) -> None:
         if not 0 < self.prob_down < self.prob_up < 1:
@@ -114,12 +114,11 @@ class VAD:
     Parameters
     ----------
     config : VADConfig
-        Sample rate and debug flag.
+        Sample rate.
     """
     def __init__(self, config: VADConfig) -> None:
         self.model = load_silero_vad(onnx=True)
         self.fs = config.fs
-        self.debug = config.debug
 
     def predict(self, chunk: np.ndarray) -> float:
         """Return the speech probability of one chunk.
@@ -140,8 +139,7 @@ class VAD:
     def reset(self) -> None:
         """Reset the model's recurrent state. Call it after each utterance."""
         self.model.reset_states()
-        if self.debug:
-            print("[DEBUG] VAD state successfully reset...")
+        logger.debug("VAD model state reset")
 
 
 class VADFSM:
@@ -250,7 +248,7 @@ class VADHandler:
         self.vad = VAD(config=config)
         self.vad_status = VADFSM(config=config)
         self.chunk_size = config.chunk_size
-        self.debug = config.debug
+        self.max_rec_duration = config.max_rec_duration
 
     def record_stream(self, audio_handler: AudioHandler) -> np.ndarray:
         """Listen to the microphone until one complete utterance is detected.
@@ -272,13 +270,24 @@ class VADHandler:
             The utterance, shape ``(n_samples, 1)``, float32, sampled at
             ``fs``, including the pre-roll before speech started.
         """
-        print("[INFO] Starting recording.")
+        logger.debug("Waiting for speech")
         for chunk in audio_handler.stream_chunks(self.chunk_size):
             chunk_mono = chunk[:, 0]
             prob = self.vad.predict(chunk_mono)
+            previous_status = self.vad_status.status
             myrecording = self.vad_status.process(chunk_mono, prob)
-            if self.debug:
-                print(f"[DEBUG] Current vad status: {self.vad_status.status} (VAD out prob: {prob:.2f}, Counter: {self.vad_status.counter}), return type: {"empty" if myrecording is None else "audio"}")
+            # Called every chunk (32 ms): %-style args, so the message is only
+            # formatted when DEBUG is enabled
+            logger.debug("Chunk: status %s, prob %.2f, counter %d",
+                         self.vad_status.status.name, prob, self.vad_status.counter)
+            if previous_status == VADStatus.IDLE and self.vad_status.status == VADStatus.SPEECH:
+                logger.debug("Speech started")
             if myrecording is not None:
+                # The cap is checked before the silence, so an utterance of
+                # max_chunk chunks can only have been ended by the cap
+                if len(myrecording) >= self.vad_status.max_chunk * self.chunk_size:
+                    logger.warning("Utterance cut at max_rec_duration (%g s)", self.max_rec_duration)
+                else:
+                    logger.debug("Speech ended (silence)")
                 self.vad.reset()
                 return myrecording.reshape([-1, 1])

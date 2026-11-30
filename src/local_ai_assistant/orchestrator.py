@@ -7,7 +7,9 @@ Pipeline for one turn: record (sound) → transcribe (STT) → answer (LLM)
 import argparse
 from collections.abc import Sequence
 from dataclasses import dataclass
+import logging
 from pathlib import Path
+import time
 import tomllib
 
 import numpy as np
@@ -19,6 +21,9 @@ from local_ai_assistant.audio.vad import VADConfig, VADHandler
 from local_ai_assistant.llm import LLMConfig, LargeLanguageModel
 
 DEFAULT_CONFIG_PATH = Path("configs") / "config.toml"
+PACKAGE_LOGGER = "local_ai_assistant"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -42,8 +47,8 @@ class OrchestratorConfig:
         If True, recording starts and stops automatically on speech (VAD).
         If False, recording starts and stops with the Enter key.
     debug : bool
-        If True, prints intermediate results (audio statistics, transcribed
-        and generated text) at each step of a turn.
+        If True, the package logs at DEBUG level (VAD states, audio
+        statistics, raw answers); otherwise at INFO level.
     """
     audio: AudioConfig
     vad: VADConfig
@@ -63,7 +68,7 @@ class Orchestrator:
     Parameters
     ----------
     config : OrchestratorConfig
-        Settings for every component, plus the debug flag.
+        Settings for every component.
 
     Attributes
     ----------
@@ -79,20 +84,32 @@ class Orchestrator:
         Detects speech in the microphone stream and returns each utterance.
     """
     def __init__(self, config: OrchestratorConfig) -> None:
-        print("[INFO] Initialising the program...")
-        self.debug = config.debug
         self.use_vad = config.use_vad
+        self.ai_name = config.llm.ai_name
 
+        start = time.perf_counter()
         self.audio_handler = AudioHandler(config.audio)
-        print("[INFO] Audio recorder & player set up.")
         self.vad_handler = VADHandler(config.vad)
-        print("[INFO] VAD set up.")
+        logger.info("VAD loaded (Silero) in %.1f s", time.perf_counter() - start)
+
+        start = time.perf_counter()
         self.stt_handler = SpeechToText(config.stt)
-        print("[INFO] Speech-To-Text set up.")
+        logger.info("STT loaded (%s) in %.1f s", config.stt.model_path, time.perf_counter() - start)
+
+        start = time.perf_counter()
         self.llm_handler = LargeLanguageModel(config.llm)
-        print("[INFO] LLM set up.")
+        logger.info("LLM loaded (%s) in %.1f s", config.llm.model_path, time.perf_counter() - start)
+
+        start = time.perf_counter()
         self.tts_handler = TextToSpeech(config.tts)
-        print("[INFO] Text-To-Speech set up.")
+        logger.info("TTS loaded (%s, voice %s) in %.1f s",
+                    config.tts.tts_path, config.tts.voice, time.perf_counter() - start)
+
+    def say(self, text: str) -> None:
+        """Print the assistant's line, then synthesise and play it."""
+        print(f"{self.ai_name}: {text}")
+        audio = self.tts_handler.synthesise_audio(text)
+        self.audio_handler.play_audio(audio, self.tts_handler.fs)
 
     def run_iteration(self) -> bool:
         """Run one conversation turn.
@@ -109,39 +126,51 @@ class Orchestrator:
         bool
             True if the user asked to end the conversation, False otherwise.
         """
+        fs_rec = self.audio_handler.fs_rec
         if self.use_vad:
+            print("Listening...")
             myrecording = self.vad_handler.record_stream(audio_handler=self.audio_handler)
         else:
             myrecording = self.audio_handler.record_audio()
-        print(f"[INFO] Recording complete, duration: {len(myrecording)/self.audio_handler.fs_rec:.2f}s., shape: {myrecording.shape}")
+        logger.info("Recorded %.2f s", len(myrecording) / fs_rec)
 
         if len(myrecording) == 0:
-            print("[INFO] Empty recording, skipping turn.")
+            logger.info("Empty recording, skipping turn")
             return False
 
-        if self.debug:
-            print(f"[DEBUG] Recorded audio: {myrecording}, max value: {np.abs(myrecording).max()}, non zero duration: {np.flatnonzero(myrecording)[-1] / self.audio_handler.fs_rec:.2f}s.")
+        if logger.isEnabledFor(logging.DEBUG):
+            # Guarded: these statistics scan the whole recording
+            nonzero = np.flatnonzero(myrecording)
+            last_nonzero = (nonzero[-1] + 1) / fs_rec if len(nonzero) else 0.0
+            logger.debug("Recording stats: peak %.3f, non-zero up to %.2f s",
+                         np.abs(myrecording).max(), last_nonzero)
 
+        start = time.perf_counter()
         mytext, _ = self.stt_handler.transcribe(myrecording)
-        if self.debug:
-            print(f"[DEBUG] Received text: {mytext}")
-        if not mytext.strip():
-            print("[INFO] Empty transcription, skipping turn.")
+        stt_time = time.perf_counter() - start
+        mytext = mytext.strip()
+        if not mytext:
+            logger.info("Empty transcription, skipping turn (STT %.2f s)", stt_time)
             return False
+        print(f"You: {mytext}")
 
+        start = time.perf_counter()
         answer = self.llm_handler.generate_answer(mytext)
-        if self.debug:
-            print(f"[DEBUG] Generated text: {answer}")
+        llm_time = time.perf_counter() - start
 
         stop_conversation = self.llm_handler.is_stop_request(answer)
         if stop_conversation:
+            logger.info("Stop request detected, ending the conversation")
             answer = "Goodbye, I'll wait for your next call Sir!"
+        elif not answer.strip():
+            logger.warning("The LLM returned an empty answer")
 
+        print(f"{self.ai_name}: {answer}")
+        start = time.perf_counter()
         audio = self.tts_handler.synthesise_audio(answer)
-        if self.debug:
-            print(f"[DEBUG] Generated audio: {audio}")
-            if len(audio) > 0:
-                print(f"[DEBUG] Number of generated samples: {len(audio)}, generated max value: {np.abs(audio).max()}")
+        tts_time = time.perf_counter() - start
+        logger.info("Turn timings: STT %.2f s, LLM %.2f s, TTS %.2f s (answer audio %.2f s)",
+                    stt_time, llm_time, tts_time, len(audio) / self.tts_handler.fs)
 
         self.audio_handler.play_audio(audio, self.tts_handler.fs)
 
@@ -152,16 +181,21 @@ class Orchestrator:
 
         The loop ends when the LLM signals a stop request or on Ctrl+C.
         """
-        audio = self.tts_handler.synthesise_audio("What can I do for you Sir?")
-        self.audio_handler.play_audio(audio, self.tts_handler.fs)
+        if self.use_vad:
+            how_to_talk = "speak whenever you like, a pause ends your turn"
+        else:
+            how_to_talk = "press Enter to start and stop each turn"
+        print(f"\n{self.ai_name} is ready: {how_to_talk}. Say goodbye or press Ctrl+C to quit.\n")
 
         try:
+            self.say("What can I do for you Sir?")
             while not self.run_iteration():
                 pass
         except KeyboardInterrupt:
-            print("\n[INFO] Interrupted, closing the conversation.")
+            print()  # move past the ^C echoed by the terminal
+            logger.info("Interrupted by Ctrl+C")
 
-        print("[INFO] Conversation closed, exiting program...")
+        print(f"{self.ai_name} stopped. See you next time.")
 
 
 def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
@@ -172,8 +206,8 @@ def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
     whose keys match the fields of the corresponding config dataclass.
     Values derived from other settings are not read from the file: the
     recording rate (``audio.fs_rec`` and ``vad.fs``) comes from the STT
-    model, and ``vad.max_rec_duration`` and ``vad.debug`` are copied from
-    ``audio.max_rec_duration`` and ``debug``.
+    model, and ``vad.max_rec_duration`` is copied from
+    ``audio.max_rec_duration``.
 
     Parameters
     ----------
@@ -203,8 +237,6 @@ def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
     with open(path, "rb") as f:
         raw_config = tomllib.load(f)
 
-    debug = raw_config["debug"]
-
     # Declare Gen AI configs before audio to get correct fs
     stt_config = STTConfig(**raw_config["stt"])
     llm_config = LLMConfig(**raw_config["llm"])
@@ -215,7 +247,6 @@ def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
     vad_config = VADConfig(**raw_config["vad"],
                             max_rec_duration=audio_config.max_rec_duration,
                             fs=fs_rec,
-                            debug=debug
                             )
 
     return OrchestratorConfig(audio=audio_config,
@@ -224,7 +255,7 @@ def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
                               llm=llm_config,
                               tts=tts_config,
                               use_vad=raw_config["use_vad"],
-                              debug=debug)
+                              debug=raw_config["debug"])
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -268,8 +299,31 @@ def main(argv: Sequence[str] | None = None) -> None:
     """
     args = parse_args(argv)
     config = create_config(args.config)
+    setup_logging(debug=config.debug)
+    logger.info("Config loaded from %s", args.config)
+
+    print("Loading the models, this can take a moment...")
     orchestrator = Orchestrator(config=config)
     orchestrator.run()
+
+
+def setup_logging(debug: bool) -> None:
+    """Configure logging for the whole program. Call it once, from ``main``.
+
+    Third-party libraries stay at WARNING, so their debug output does not
+    flood the console; only this package's level follows ``debug``.
+
+    Parameters
+    ----------
+    debug : bool
+        If True, this package logs at DEBUG level, otherwise at INFO level.
+    """
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    logging.getLogger(PACKAGE_LOGGER).setLevel(logging.DEBUG if debug else logging.INFO)
 
 
 if __name__ == "__main__":

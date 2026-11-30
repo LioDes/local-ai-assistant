@@ -3,13 +3,20 @@
 Only the config dataclasses are built: no model is loaded and no audio device
 is opened, so these tests are fast.
 """
+import logging
 import tomllib
 from pathlib import Path
 
 import pytest
 
 from local_ai_assistant.audio.transcription import STTConfig
-from local_ai_assistant.orchestrator import DEFAULT_CONFIG_PATH, create_config, parse_args
+from local_ai_assistant.orchestrator import (
+    DEFAULT_CONFIG_PATH,
+    PACKAGE_LOGGER,
+    create_config,
+    parse_args,
+    setup_logging,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -73,7 +80,7 @@ def test_derived_values_are_injected(tmp_path):
     assert config.audio.fs_rec == STTConfig.fs
     assert config.vad.fs == STTConfig.fs
     assert config.vad.max_rec_duration == config.audio.max_rec_duration == 45.5
-    assert config.vad.debug is config.debug is True
+    assert config.debug is True
 
 
 def test_values_are_read_from_the_file(tmp_path):
@@ -155,7 +162,6 @@ def test_missing_required_key_raises(tmp_path):
         ("[audio]", "fs_rec = 16000"),
         ("[vad]", "fs = 16000"),
         ("[vad]", "max_rec_duration = 10"),
-        ("[vad]", "debug = true"),
     ],
 )
 def test_derived_value_in_file_raises(tmp_path, section_line, derived):
@@ -184,3 +190,29 @@ def test_parse_args_config(flag):
 def test_parse_args_unknown_argument_exits():
     with pytest.raises(SystemExit):
         parse_args(["--unknown"])
+
+
+# --- setup_logging ---
+
+@pytest.fixture
+def restore_logging():
+    """Undo setup_logging, so the other tests keep pytest's logging setup."""
+    root = logging.getLogger()
+    package = logging.getLogger(PACKAGE_LOGGER)
+    saved = (root.level, root.handlers[:], package.level)
+    yield
+    root.setLevel(saved[0])
+    root.handlers[:] = saved[1]
+    package.setLevel(saved[2])
+
+
+@pytest.mark.parametrize(("debug", "level"), [(True, logging.DEBUG), (False, logging.INFO)])
+def test_setup_logging_sets_the_package_level(restore_logging, debug, level):
+    setup_logging(debug=debug)
+    assert logging.getLogger(PACKAGE_LOGGER).level == level
+
+
+def test_setup_logging_keeps_libraries_at_warning(restore_logging):
+    setup_logging(debug=True)
+    assert not logging.getLogger("some_library").isEnabledFor(logging.INFO)
+    assert logging.getLogger(f"{PACKAGE_LOGGER}.audio.vad").isEnabledFor(logging.DEBUG)

@@ -4,6 +4,7 @@ The output sample rate is read from the loaded model (24 kHz for Kokoro)
 and exposed as ``TextToSpeech.fs`` for playback.
 """
 from dataclasses import dataclass
+import logging
 
 import numpy as np
 from mlx_audio.tts.utils import load_model
@@ -12,6 +13,8 @@ from mlx_audio.tts.utils import load_model
 # Kokoro language codes: a=American English, b=British English, e=Spanish,
 # f=French, h=Hindi, i=Italian, j=Japanese, p=Brazilian Portuguese, z=Mandarin.
 KOKORO_LANGUAGE_CODES = frozenset({"a", "b", "e", "f", "h", "i", "j", "p", "z"})
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,9 @@ class TextToSpeech:
                                           voice=self.voice):
             audio.append(np.array(result.audio))
 
-        if audio:
-            return np.concatenate(audio)
-        return np.empty((0,), dtype=np.float32)
+        if not audio:
+            logger.debug("No audio synthesised for %r", text)
+            return np.empty((0,), dtype=np.float32)
+        audio = np.concatenate(audio)
+        logger.debug("Synthesised %.2f s of audio", len(audio) / self.fs)
+        return audio

@@ -7,13 +7,16 @@ recycled). See ``docs/investigations/nan-in-recording.md``.
 """
 from collections.abc import Iterator
 from dataclasses import dataclass
-import sys
+import logging
 import threading
 from typing import Any
 import queue
 
 import numpy as np
 import sounddevice as sd
+
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class AudioConfig:
@@ -101,8 +104,8 @@ class AudioHandler:
         If the duration cap ends the recording, the Enter-listening thread
         stays blocked and takes the next Enter press (see TODO).
         """
-        input("[INFO] Start recording by pressing the Enter key.")
-        print("[INFO] Recording started")
+        input("Press Enter to start recording.")
+        logger.debug("Recording started")
 
         myrecording = []
         n_samples = 0
@@ -111,7 +114,7 @@ class AudioHandler:
 
         def wait_for_enter() -> None:
             """Block on stdin and signal the recording loop to stop on Enter."""
-            input("[INFO] Recording in progress, stop the recording by pressing the Enter key...")
+            input("Recording... press Enter to stop.")
             stop.set()
 
         def callback(indata: np.ndarray, _frames: int, _time: Any, status: sd.CallbackFlags) -> None:
@@ -120,7 +123,7 @@ class AudioHandler:
             ``indata`` is reused by PortAudio after return, so it must be copied.
             """
             if status:
-                print(status, file=sys.stderr)
+                logger.warning("Input stream status: %s", status)
             q.put(indata.copy())
 
         with sd.InputStream(samplerate=self.fs_rec, channels=self.channels, callback=callback):
@@ -135,7 +138,8 @@ class AudioHandler:
                 myrecording.append(block)
                 n_samples += len(block)
 
-            print("[INFO] Stop recording...")
+            if n_samples >= self.max_samples_rec:
+                logger.warning("Recording cut at max_rec_duration (%.2f s)", self.max_samples_rec / self.fs_rec)
 
         while True:
             try:
@@ -145,9 +149,7 @@ class AudioHandler:
             except queue.Empty:
                 break
 
-        print(
-            f"[INFO] Recording stopped, duration: {n_samples/self.fs_rec:.2f}s."
-        )
+        logger.debug("Recording stopped")
 
         return np.concatenate(myrecording) if len(myrecording) != 0 else np.zeros([0, self.channels], dtype=np.float32)
 
@@ -183,10 +185,10 @@ class AudioHandler:
             ``indata`` is reused by PortAudio after return, so it must be copied.
             """
             if status:
-                print(status, file=sys.stderr)
+                logger.warning("Input stream status: %s", status)
             q.put(indata.copy())
 
-        print("[INFO] Stream opened...")
+        logger.debug("Opening the microphone stream")
 
         with sd.InputStream(samplerate=self.fs_rec, channels=self.channels,
                             blocksize=block_size, callback=callback):

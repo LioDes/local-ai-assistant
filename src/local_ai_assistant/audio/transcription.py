@@ -3,12 +3,15 @@
 Input audio must be sampled at ``STTConfig.fs`` (16 kHz for Whisper).
 """
 from dataclasses import dataclass
+import logging
 from typing import ClassVar
 
 import numpy as np
 import mlx_whisper
 from mlx_whisper.audio import SAMPLE_RATE
 from mlx_whisper.tokenizer import LANGUAGES, TO_LANGUAGE_CODE
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -100,9 +103,8 @@ class SpeechToText:
             the detected one if ``language`` is ``None``.
         """
         # TODO: Check language before transcription if is of bad quality
-        print("[INFO] Transcription started")
         audio = audio[:,0]
         transcription = mlx_whisper.transcribe(audio, path_or_hf_repo=self.model_path, verbose=self.verbose, language=self.language)
         source = "detected" if self.language is None else "set"
-        print(f"[INFO] Transcription finished, language: {transcription['language']} ({source})")
+        logger.debug("Transcription language: %s (%s)", transcription["language"], source)
         return transcription['text'], transcription['language']
