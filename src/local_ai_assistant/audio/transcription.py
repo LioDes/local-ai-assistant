@@ -24,7 +24,8 @@ class STTConfig:
         Hugging Face repo or local path of the Whisper model.
     language : str or None
         Whisper language code (e.g. ``"en"``) or name (e.g. ``"english"``).
-        ``None`` enables automatic language detection.
+        ``None`` (or ``"auto"``, since TOML has no null) enables automatic
+        language detection.
     verbose : bool or None
         mlx-whisper output level: ``None`` prints nothing, ``False`` shows a
         progress bar, ``True`` also prints the decoded text.
@@ -37,10 +38,12 @@ class STTConfig:
     fs: ClassVar[int] = SAMPLE_RATE
 
     model_path: str
-    language: str | None
-    verbose: bool | None
+    language: str | None = None
+    verbose: bool | None = None
 
     def __post_init__(self) -> None:
+        if self.language == "auto":
+            object.__setattr__(self, "language", None)  # needed on a frozen dataclass
         if not self.model_path:
             raise ValueError("model_path must not be empty.")
         if self.language is not None:

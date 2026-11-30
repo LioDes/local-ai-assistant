@@ -4,7 +4,11 @@ Pipeline for one turn: record (sound) → transcribe (STT) → answer (LLM)
 → synthesise (TTS) → play (sound). ``main`` is the CLI entry point
 (``run-agent``).
 """
+import argparse
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
+import tomllib
 
 import numpy as np
 
@@ -13,6 +17,8 @@ from local_ai_assistant.audio.synthesis import TTSConfig, TextToSpeech
 from local_ai_assistant.audio.transcription import STTConfig, SpeechToText
 from local_ai_assistant.audio.vad import VADConfig, VADHandler
 from local_ai_assistant.llm import LLMConfig, LargeLanguageModel
+
+DEFAULT_CONFIG_PATH = Path("configs") / "config.toml"
 
 
 @dataclass(frozen=True)
@@ -158,62 +164,111 @@ class Orchestrator:
         print("[INFO] Conversation closed, exiting program...")
 
 
-def main() -> None:
-    """CLI entry point: build the configuration and run the assistant.
+def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
+    """Build the assistant configuration from a TOML file.
 
-    Settings are defined here for now and will move to a ``.env`` file.
+    The file has top-level ``debug`` and ``use_vad`` keys and one section
+    per component (``[audio]``, ``[vad]``, ``[stt]``, ``[llm]``, ``[tts]``)
+    whose keys match the fields of the corresponding config dataclass.
+    Values derived from other settings are not read from the file: the
+    recording rate (``audio.fs_rec`` and ``vad.fs``) comes from the STT
+    model, and ``vad.max_rec_duration`` and ``vad.debug`` are copied from
+    ``audio.max_rec_duration`` and ``debug``.
+
+    Parameters
+    ----------
+    path : str or Path, optional
+        Path to the TOML file. A relative path is resolved from the current
+        working directory. Defaults to ``configs/config.toml``.
+
+    Returns
+    -------
+    OrchestratorConfig
+        The validated configuration for every component.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``path`` does not exist.
+    tomllib.TOMLDecodeError
+        If the file is not valid TOML.
+    KeyError
+        If a required top-level key or section is missing.
+    TypeError
+        If a section has an unknown key, misses a required one, or sets a
+        derived value.
+    ValueError
+        If a value fails the validation of its config dataclass.
     """
-    # General parameters
-    debug = False
-    use_vad = True
-    # STT parameters
-    stt_path = "mlx-community/whisper-large-v3-turbo" # Other tested stt path: "mlx-community/whisper-tiny-mlx"
-    stt_language = "en"
-    stt_verbose = None    # mlx-whisper: None = silent, False = progress bar, True = also prints text
-    # LLM parameters
-    llm_path = "mlx-community/Qwen3-4B-4bit"
-    llm_verbose = False   # mlx-lm: True = streams text and prints speed/memory stats
-    ai_name = 'Hubert'
-    enable_thinking = False
-    max_tokens = 1024
-    # TTS parameters
-    tts_path = "mlx-community/Kokoro-82M-bf16"
-    tts_language_code = "b"
-    tts_voice = "bf_alice" #"bm_daniel"
-    # VAD parameters
-    # max_rec_duration & fs are declared below
-    prob_up = 0.5
-    prob_down = 0.3
-    time_chunk_ms = 32
-    time_up_ms = 200
-    time_down_ms = 600
-    time_rolling_ms = 300
+    with open(path, "rb") as f:
+        raw_config = tomllib.load(f)
+
+    debug = raw_config["debug"]
 
     # Declare Gen AI configs before audio to get correct fs
-    stt_config = STTConfig(model_path=stt_path, language=stt_language, verbose=stt_verbose)
-    llm_config = LLMConfig(model_path=llm_path, max_tokens=max_tokens, thinking=enable_thinking, verbose=llm_verbose, ai_name=ai_name)
-    tts_config = TTSConfig(tts_path=tts_path, language_code=tts_language_code, voice=tts_voice)
+    stt_config = STTConfig(**raw_config["stt"])
+    llm_config = LLMConfig(**raw_config["llm"])
+    tts_config = TTSConfig(**raw_config["tts"])
 
-    # Audio channel parameters
-    max_rec_duration = 60
-    channels = 1
     fs_rec = stt_config.fs
+    audio_config = AudioConfig(fs_rec=fs_rec, **raw_config["audio"])
+    vad_config = VADConfig(**raw_config["vad"],
+                            max_rec_duration=audio_config.max_rec_duration,
+                            fs=fs_rec,
+                            debug=debug
+                            )
 
-    audio_config = AudioConfig(fs_rec=fs_rec, channels=channels, max_rec_duration=max_rec_duration)
-    vad_config = VADConfig(prob_up=prob_up,
-                           prob_down=prob_down,
-                           time_chunk_ms=time_chunk_ms,
-                           time_up_ms=time_up_ms,
-                           time_down_ms=time_down_ms,
-                           time_rolling_ms=time_rolling_ms,
-                           max_rec_duration=max_rec_duration,
-                           fs=fs_rec, debug=debug
-                           )
+    return OrchestratorConfig(audio=audio_config,
+                              vad=vad_config,
+                              stt=stt_config,
+                              llm=llm_config,
+                              tts=tts_config,
+                              use_vad=raw_config["use_vad"],
+                              debug=debug)
 
-    config = OrchestratorConfig(audio=audio_config, vad=vad_config, stt=stt_config, llm=llm_config, tts=tts_config, use_vad=use_vad, debug=debug)
 
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse the command-line arguments of ``run-agent``.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        Arguments to parse, without the program name. Defaults to
+        ``sys.argv[1:]``; pass a list to call it from tests.
+
+    Returns
+    -------
+    argparse.Namespace
+        Parsed arguments, with ``config`` as a ``Path``.
+    """
+    parser = argparse.ArgumentParser(
+        prog="run-agent",
+        description="Run the local voice assistant.",
+    )
+    parser.add_argument(
+        "-c", "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        help="path to the TOML configuration file (default: %(default)s)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """CLI entry point: build the configuration and run the assistant.
+
+    Settings are read from a TOML file, ``configs/config.toml`` by default,
+    or the file given with ``--config``.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        Command-line arguments, without the program name. Defaults to
+        ``sys.argv[1:]``.
+    """
+    args = parse_args(argv)
+    config = create_config(args.config)
     orchestrator = Orchestrator(config=config)
-
     orchestrator.run()
 
 

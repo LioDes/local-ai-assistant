@@ -43,8 +43,9 @@ class VADConfig:
     time_rolling_ms : int
         Pre-roll kept while idle, in milliseconds, so the start of speech is not
         cut. Must be at least ``time_up_ms``.
-    max_rec_duration : int
-        Maximum utterance duration, in seconds.
+    max_rec_duration : float
+        Maximum utterance duration, in seconds. Rounded up to a whole number
+        of chunks.
     fs : int
         Sample rate in Hz (8000 or 16000).
     debug : bool
@@ -63,7 +64,7 @@ class VADConfig:
     time_up_ms: int
     time_down_ms: int
     time_rolling_ms: int
-    max_rec_duration: int
+    max_rec_duration: float
     fs: int
     debug: bool
 
