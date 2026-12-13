@@ -17,7 +17,7 @@ First working version: a fully local voice assistant on macOS (Apple Silicon).
 - Continuous conversation loop with history across turns, and a spoken stop request ("goodbye") to end it.
 - Enter-key recording fallback (`use_vad = False`) for debugging.
 - Validated, frozen configuration dataclasses for every component.
-- Model warm-up at startup, so the first turn isn't slowed by lazy loading.
+- Model warm-up at startup: models load before the first turn.
 - Offline mode by default (`HF_HUB_OFFLINE=1`).
 - `scripts/vad_live.py` for tuning the VAD on the live microphone.
 - Unit tests for the VAD configuration and state machine (`uv run pytest`).

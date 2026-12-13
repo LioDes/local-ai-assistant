@@ -8,8 +8,8 @@ This application is developed to be fully offline (except future addition of rem
 
 ## Features
 The different functionalities of the current version are the following:
-- Speaker detection: a VAD detects when the user starts and stops speaking, automatically starting and stopping each turn
-- Conversation: the assistant keeps tracks of the conversation within a session
+- Voice activity detection: a VAD detects when the user starts and stops speaking, automatically starting and stopping each turn
+- Conversation: the assistant keeps track of the conversation within a session
 - End of conversation spotting: the assistant recognises when the user wishes to end the conversation (goodbye detection) and stops the program
 - Local usage: the assistant runs fully offline once the models are downloaded
 
@@ -43,17 +43,19 @@ Class and method details are in the docstrings.
 ### LLM Choice: Qwen3-4B, 4-bit
 - **Model choice:** This model comes from a well known family, picked based on experience and without further investigation. This choice was made to get a working pipeline as soon as possible.
 - **Quantization choice:** This model (combined with the other models) leads to a total memory occupation of approximately 4GB of RAM (~2.1 GB for Qwen alone). With the current hardware at 16GB (shared RAM), this gives enough room for growing history, KV caching, and future evolution of the application. It is easier to increase the model's size for better performances rather than decrease it and risk a loss of performance in the model.
-- **Easy to interface:** A model path specifies the model, which makes it easier to change. As long as another model has the possibility of tool choice, thinking disabling and an eventual change in the chat template, then it can be used to replace the current model.
+- **Easy to interface:** A model path specifies the model, which makes it easier to change. As long as another model has the possibility of tool choice, thinking disabling and a possible change in the chat template, then it can be used to replace the current model.
 - **Possible reason for model change:** If this model chooses wrongly the tools or does not pass the evaluation developed in the next steps, it might be a good moment to evaluate other LLM family or size.
+
 ### Framework Choice: MLX
 - MLX is used as the framework for Speech-To-Text (STT), LLM and Text-To-Speech (TTS).
 - This framework is chosen because it integrates well with Apple hardware, and is unified across these three steps of the application.
-- llama.cpp and whisper.cpp were refused as they were more complicated to setup rather than MLX in the view of fast prototyping.
+- llama.cpp and whisper.cpp were set aside. They were more complicated to set up than MLX for fast prototyping in the view of fast prototyping.
 - Using MLX makes the solution tied to Apple Silicon for the moment, but now it has a CUDA backend on Linux. This makes the portability to Linux possible, but needs to be verified.
+
 ### Abstraction of the MLX framework calls:
 - **Reason:** In case the framework needs to be changed or added
 - One class was implemented per stage, leading to the orchestrator never calling this directly:
-```
+```python
 # For STT
 text, language = self.stt_handler.transcribe(recording)
 
@@ -66,9 +68,17 @@ stop_conversation = self.llm_handler.is_stop_request(answer)
 audio = self.tts_handler.synthesise_audio(answer)
 ```
 
+### Conversation end (stop detection)
+- Implementation: the system prompt requires the LLM to answer with a fixed string (`close_conversation`) as an answer when it detects that the user asks for exiting the conversation.
+- A dedicated check function `is_stop_request` checks if the stop word is in the answer and auto-generates the answer that the TTS has to generate and that the audio handler will play before the program is stopped.
+- **Why:** no separate intent classifier, and the model handles any phrasing ("that's all", "bye", "stop").
+- **Trade-off:** it relies on the model following the instruction exactly. A missed stop keeps the conversation going, and Ctrl+C still works. The evaluation suite should measure how often it fails.
+- Once the tools are implemented, the exit will be moved to a tool that the LLM can choose, which will trigger the end of the conversation.
+
 ### VAD
 - Silero VAD in ONNX format
   - Choice behind ONNX format: portability of the VAD in case the application will be supported in Linux was one of the main factors to decide for the usage of the ONNX format.
+  - ONNX means CPU inference through onnxruntime, not a lighter install: `vad.py` still converts each chunk with `torch.from_numpy`, and torch stays a dependency anyway (needed by `mlx-whisper`, `silero-vad` and misaki's spaCy pipeline).
   - **Why this choice:** This model was chosen over an alternative like WebRTC VAD because it is more accurate although heavier. It also runs on CPU, so it doesn't compete with MLX models on the GPU, and works on Linux too, for later portability
 - VAD as a separate state machine (`VADFSM`)
   - No audio I/O and no inference, so it can be unit-tested using the tests available [here](tests/test_vad.py)
@@ -181,7 +191,7 @@ tests/
 ```
 
 ## Known limitations
-- macOS / MLX only: The current system only runs on macOS with Apple Silicon. Linux and further GPUs is planned in future development phase of the repo. MLX now supports CUDA backend, but this cannot be verified on a Linux machine.
+- macOS / MLX only: The current system only runs on macOS with Apple Silicon. Linux and further GPUs are planned in future development phase of the repo. MLX now supports CUDA backend, but this has not been tested on a Linux machine.
 - No barge-in: the user cannot interrupt the assistant while it is speaking. This feature is also planned for future releases.
 - Whole-answer TTS (no streaming yet): The assistant first generates the whole answer before generating the corresponding audio. This increases the latency (as the answer length grows) and is among the issues that will be solved in the [following release](#phase-3---the-assistant-feels-more-elaborate).
 - Potential RAM limitation: History grows without limit within a session, leading to either an application crash or exceeding Qwen's context window. Latency increases with the conversation until one of two issues occurs.
@@ -191,7 +201,7 @@ tests/
 - The application has a manual start (no wake-word), making the user restart a conversation manually each time a conversation is desired.
 
 ## Roadmap
-### Phase 1 - Basic pipeline (v0.1)[LINK TO V0.1]
+### Phase 1 - Basic pipeline (v0.1)
 - [x] Minimal working version (audio recorder, Whisper, Qwen, Kokoro, audio player) for a single iteration, this ensures that the iteration works upon manual start and stop
 - [x] Conversation history, and go from a single iteration to a continuous conversation
 - [x] VAD added and the user does not need to Push-To-Talk anymore
@@ -199,7 +209,7 @@ tests/
 
 ### Phase 2 - The assistant can do things
 - [ ] Change `print` for `logging` and `config` improvements (`chore/config-logging`): use a `.env` and a `config.toml` file and `logging` instead of `print`. Tools will need config and API keys, so this comes first.
-- [ ] Strip symbols from the generated output before TTS, this is an issue that can be problematic across the discussion, and should be fixed in the following release.
+- [ ] Strip symbols from the generated output before TTS.
 - [ ] First tools calling (`feature/tool-calling`): a tool registry, parsing Qwen3's tool calls, and the call → result → answer loop, with one trivial local tool such as the time. Dedicated tests and evaluation should be added (tool choice, etc)
 - [ ] Latency instrumentation (`feature/latency-instrumentation`): time to first audio, per-stage timings and LLM tokens/s, logged per turn, so every later change is measured.
 - [ ] Evaluation suite: Run and keep an evaluation and comparison of the different LLMs (Qwen, Gemma and Mistral at ~4B) that could be used in this application and choose if Qwen should be kept or not. This should be run at this moment, because tool-calling reliability is the criterion that matters most from here on. The other steps (VAD, STT, TTS, etc) should also be evaluated at this moment.
@@ -225,7 +235,7 @@ This project was built with an AI coding assistant (Claude, through Claude Code)
 - **Written by me:** 
   - the architecture and the pipeline code (in pair-programming sessions) in `src/`, the VAD state machine, 
   - the How it works, Design notes and Roadmap sections of this README.
-- **Generated only with AI, then reviewed and edited by me (if necessary):** 
+- **Generated with AI, then reviewed and edited by me (if necessary):** 
   - the Requirements, Installation, Downloading the models, Usage, Configuration, Development and License sections of this README
   - the tests (`tests/test_tts_frontend.py`, `tests/test_vad.py`)
   - the investigation of the NaN recording bug document
