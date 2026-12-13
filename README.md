@@ -104,8 +104,8 @@ audio = self.tts_handler.synthesise_audio(answer)
 
 ## Installation
 ```bash
-git clone <repo-url>
-cd <repo-folder>
+git clone https://github.com/LioDes/local-ai-assistant.git   # or git@github.com:LioDes/local-ai-assistant.git with SSH
+cd local-ai-assistant
 uv sync
 ```
 `uv sync` creates `.venv` with the runtime dependencies and the `dev` group (pytest), pinned by `uv.lock`. It includes the spaCy English model used by Kokoro's phonemizer, so nothing is downloaded at runtime.

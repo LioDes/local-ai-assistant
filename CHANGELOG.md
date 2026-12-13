@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0] - YYYY-MM-DD
+## [0.1.0] - 2026-12-13
 
 First working version: a fully local voice assistant on macOS (Apple Silicon).
 
@@ -17,8 +17,13 @@ First working version: a fully local voice assistant on macOS (Apple Silicon).
 - Continuous conversation loop with history across turns, and a spoken stop request ("goodbye") to end it.
 - Enter-key recording fallback (`use_vad = False`) for debugging.
 - Validated, frozen configuration dataclasses for every component.
-- Model warm-up at startup, so the first turn is as fast as the following ones.
+- Model warm-up at startup, so the first turn isn't slowed by lazy loading.
 - Offline mode by default (`HF_HUB_OFFLINE=1`).
 - `scripts/vad_live.py` for tuning the VAD on the live microphone.
 - Unit tests for the VAD configuration and state machine (`uv run pytest`).
 - Install smoke test for the TTS text front end (`tests/test_tts_frontend.py`): builds misaki's G2P and the eSpeak NG fallback without model weights, and fails if the spaCy English model is missing instead of letting misaki download it at runtime.
+- CI on GitHub Actions: a clean `uv sync --locked` and the tests on a macOS (Apple Silicon) runner, offline (`HF_HUB_OFFLINE=1`).
+- MIT license.
+
+[Unreleased]: https://github.com/LioDes/local-ai-assistant/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/LioDes/local-ai-assistant/releases/tag/v0.1.0
