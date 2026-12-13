@@ -1,11 +1,37 @@
 [project]
 name = "local-ai-assistant"
 version = "0.1.0"
-description = "Add your description here"
+description = "Fully local voice assistant for Apple Silicon: Silero VAD, Whisper STT, a local LLM and Kokoro TTS, all on-device."
 readme = "README.md"
-requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
 dependencies = [
-    "sounddevice",
+    # spaCy English model used by misaki's G2P; pinned here so uv installs it
+    # (misaki otherwise downloads it at runtime, which needs pip and the network)
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+    "misaki[en]",
+    "mlx-audio",
+    "mlx-lm",
+    "mlx-whisper",
     "numpy",
-    "scipy",
+    "onnxruntime",
+    "silero-vad",
+    "sounddevice",
+    "torch>=2.15.0",
 ]
+
+[build-system]
+requires = ["setuptools >= 77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[project.scripts]
+run-agent = "local_ai_assistant.orchestrator:main"
