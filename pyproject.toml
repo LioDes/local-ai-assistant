@@ -5,6 +5,9 @@ description = "Fully local voice assistant for Apple Silicon: Silero VAD, Whispe
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    # spaCy English model used by misaki's G2P; pinned here so uv installs it
+    # (misaki otherwise downloads it at runtime, which needs pip and the network)
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
     "misaki[en]",
     "mlx-audio",
     "mlx-lm",

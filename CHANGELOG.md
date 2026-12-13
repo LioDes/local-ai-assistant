@@ -21,3 +21,4 @@ First working version: a fully local voice assistant on macOS (Apple Silicon).
 - Offline mode by default (`HF_HUB_OFFLINE=1`).
 - `scripts/vad_live.py` for tuning the VAD on the live microphone.
 - Unit tests for the VAD configuration and state machine (`uv run pytest`).
+- Install smoke test for the TTS text front end (`tests/test_tts_frontend.py`): builds misaki's G2P and the eSpeak NG fallback without model weights, and fails if the spaCy English model is missing instead of letting misaki download it at runtime.
