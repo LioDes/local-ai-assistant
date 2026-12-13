@@ -98,7 +98,7 @@ audio = self.tts_handler.synthesise_audio(answer)
 
 ## Requirements
 - macOS on Apple Silicon (MLX). Tested on a MacBook Pro M5 with 16 GB of RAM on macOS 26.
-- Python 3.12 or later, and [uv](https://docs.astral.sh/uv/)
+- Python 3.12 (tested; later versions may work), and [uv](https://docs.astral.sh/uv/)
 - A microphone and speakers. Headphones are recommended (the microphone is closed during playback, but there is no barge-in).
 - About 4 GB of disk space for the models (Whisper large-v3-turbo 1.5 GB, Qwen3-4B 4-bit 2.1 GB, Kokoro 0.3 GB)
 
