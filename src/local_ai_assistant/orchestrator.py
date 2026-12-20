@@ -226,8 +226,9 @@ def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
         If ``path`` does not exist.
     tomllib.TOMLDecodeError
         If the file is not valid TOML.
-    KeyError
-        If a required top-level key or section is missing.
+    ValueError
+        If a section or top-level key is missing, or a value fails the
+        validation of its config dataclass.
     TypeError
         If a section has an unknown key, misses a required one, or sets a
         derived value.
@@ -236,6 +237,13 @@ def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
     """
     with open(path, "rb") as f:
         raw_config = tomllib.load(f)
+
+    for section in ("audio", "vad", "stt", "llm", "tts"):
+        if section not in raw_config:
+            raise ValueError(f"{path}: missing [{section}] section")
+    for key in ("debug", "use_vad"):
+        if key not in raw_config:
+            raise ValueError(f"{path}: missing top-level key '{key}'")
 
     # Declare Gen AI configs before audio to get correct fs
     stt_config = STTConfig(**raw_config["stt"])

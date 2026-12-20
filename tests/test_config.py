@@ -133,14 +133,14 @@ def test_missing_section_raises(tmp_path, section):
     end = VALID_TOML.find("\n[", start + 1)
     text = VALID_TOML[:start] + (VALID_TOML[end + 1:] if end != -1 else "")
     assert section in raw and section not in tomllib.loads(text)
-    with pytest.raises(KeyError, match=section):
+    with pytest.raises(ValueError, match=rf"missing \[{section}\] section"):
         create_config(write_config(tmp_path, text))
 
 
 @pytest.mark.parametrize("key", ["debug", "use_vad"])
 def test_missing_top_level_key_raises(tmp_path, key):
     text = edit(VALID_TOML, f"{key} = ", f"# {key} = ")
-    with pytest.raises(KeyError, match=key):
+    with pytest.raises(ValueError, match=f"missing top-level key '{key}'"):
         create_config(write_config(tmp_path, text))
 
 
