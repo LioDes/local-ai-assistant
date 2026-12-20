@@ -9,6 +9,7 @@ Run from the repository root:
 """
 from local_ai_assistant.audio.sound import AudioConfig, AudioHandler
 from local_ai_assistant.audio.vad import VADConfig, VADHandler
+from local_ai_assistant.orchestrator import setup_logging
 
 
 def main() -> None:
@@ -21,7 +22,9 @@ def main() -> None:
     time_rolling_ms = 300
     max_rec_duration = 60
     fs = 16000
-    debug = True
+
+    # DEBUG shows each chunk's probability and the FSM state changes
+    setup_logging(debug=True)
 
     audio_config = AudioConfig(fs_rec=fs, channels=1, max_rec_duration=512/16000)
     vad_config = VADConfig(prob_up=prob_up,
@@ -31,7 +34,7 @@ def main() -> None:
                            time_down_ms=time_down_ms,
                            time_rolling_ms=time_rolling_ms,
                            max_rec_duration=max_rec_duration,
-                           fs=fs, debug=debug
+                           fs=fs,
                            )
 
     audio_handler = AudioHandler(audio_config=audio_config)
@@ -41,10 +44,10 @@ def main() -> None:
     while True:
         try:
             myrecording = vad_handler.record_stream(audio_handler=audio_handler)
-            print(f"[INFO] Recording complete, duration: {len(myrecording)/audio_handler.fs_rec:.2f}s., shape: {myrecording.shape}")
+            print(f"Utterance: {len(myrecording)/audio_handler.fs_rec:.2f} s, shape {myrecording.shape}")
 
         except KeyboardInterrupt:
-            print("\n[INFO] Interrupted, stopping the VAD check.")
+            print("\nInterrupted, stopping the VAD check.")
             break
 
 

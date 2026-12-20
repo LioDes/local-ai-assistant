@@ -26,7 +26,6 @@ def make_config(**overrides) -> VADConfig:
         time_rolling_ms=160,
         max_rec_duration=1,
         fs=FS,
-        debug=False,
     )
     params.update(overrides)
     return VADConfig(**params)

@@ -3,12 +3,15 @@
 Input audio must be sampled at ``STTConfig.fs`` (16 kHz for Whisper).
 """
 from dataclasses import dataclass
+import logging
 from typing import ClassVar
 
 import numpy as np
 import mlx_whisper
 from mlx_whisper.audio import SAMPLE_RATE
 from mlx_whisper.tokenizer import LANGUAGES, TO_LANGUAGE_CODE
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -24,7 +27,8 @@ class STTConfig:
         Hugging Face repo or local path of the Whisper model.
     language : str or None
         Whisper language code (e.g. ``"en"``) or name (e.g. ``"english"``).
-        ``None`` enables automatic language detection.
+        ``None`` (or ``"auto"``, since TOML has no null) enables automatic
+        language detection.
     verbose : bool or None
         mlx-whisper output level: ``None`` prints nothing, ``False`` shows a
         progress bar, ``True`` also prints the decoded text.
@@ -37,10 +41,12 @@ class STTConfig:
     fs: ClassVar[int] = SAMPLE_RATE
 
     model_path: str
-    language: str | None
-    verbose: bool | None
+    language: str | None = None
+    verbose: bool | None = None
 
     def __post_init__(self) -> None:
+        if self.language == "auto":
+            object.__setattr__(self, "language", None)  # needed on a frozen dataclass
         if not self.model_path:
             raise ValueError("model_path must not be empty.")
         if self.language is not None:
@@ -97,9 +103,8 @@ class SpeechToText:
             the detected one if ``language`` is ``None``.
         """
         # TODO: Check language before transcription if is of bad quality
-        print("[INFO] Transcription started")
         audio = audio[:,0]
         transcription = mlx_whisper.transcribe(audio, path_or_hf_repo=self.model_path, verbose=self.verbose, language=self.language)
         source = "detected" if self.language is None else "set"
-        print(f"[INFO] Transcription finished, language: {transcription['language']} ({source})")
+        logger.debug("Transcription language: %s (%s)", transcription["language"], source)
         return transcription['text'], transcription['language']

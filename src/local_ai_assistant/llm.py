@@ -4,6 +4,7 @@ Keeps the conversation history, so each answer has the context of the
 previous turns.
 """
 from dataclasses import dataclass
+import logging
 from string import Template
 
 from mlx_lm import load, generate
@@ -17,6 +18,8 @@ SYSTEM_PROMPT = """You are $AI_NAME, a concise voice assistant. Answer in Britis
 
 If the user asks you to stop, end the conversation or say goodbye, return only the word: $STOP_WORD
 """
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -120,18 +123,16 @@ class LargeLanguageModel:
         str
             Generated answer.
         """
-        print("[INFO] Model inference started...")
-
         # TODO:
         # - Check if the user text should be added after generation to avoid user messages stored with no answers
         # - The conversation grows without limit, adding a limit might be interesting at some point
         self.messages.append({"role": "user", "content": request})
 
-        print("[INFO] Answering query")
+        logger.debug("Generating answer, history: %d messages", len(self.messages))
         text = generate(self.model, self.tokenizer, prompt=self.tokenize_prompt(), max_tokens=self.max_tokens, verbose=self.verbose)
-        print("[INFO] Answer generated")
+        # repr shows the raw answer, including symbols and stop word, before any cleanup
+        logger.debug("Raw answer: %r", text)
         self.messages.append({"role": "assistant", "content": text})
-        print("[INFO] Answer added to conversation history")
 
         return text
 
