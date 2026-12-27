@@ -58,6 +58,11 @@ class OrchestratorConfig:
     use_vad: bool
     debug: bool
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.debug, bool):
+            raise ValueError(f"debug must be a boolean, got {self.debug!r}")
+        if not isinstance(self.use_vad, bool):
+            raise ValueError(f"use_vad must be a boolean, got {self.use_vad!r}")
 
 class Orchestrator:
     """Runs the voice assistant pipeline.
@@ -227,13 +232,11 @@ def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
     tomllib.TOMLDecodeError
         If the file is not valid TOML.
     ValueError
-        If a section or top-level key is missing, or a value fails the
-        validation of its config dataclass.
+        - If a value fails the validation of its config dataclass.
+        - If a section or top-level key is missing.
     TypeError
         If a section has an unknown key, misses a required one, or sets a
         derived value.
-    ValueError
-        If a value fails the validation of its config dataclass.
     """
     with open(path, "rb") as f:
         raw_config = tomllib.load(f)
@@ -244,6 +247,10 @@ def create_config(path: str | Path = DEFAULT_CONFIG_PATH) -> OrchestratorConfig:
     for key in ("debug", "use_vad"):
         if key not in raw_config:
             raise ValueError(f"{path}: missing top-level key '{key}'")
+
+    config_diff = set(raw_config) - {"audio", "vad", "stt", "llm", "tts", "debug", "use_vad"}
+    if len(config_diff) > 0:
+        raise ValueError(f"{path}: Unknown keys {config_diff}")
 
     # Declare Gen AI configs before audio to get correct fs
     stt_config = STTConfig(**raw_config["stt"])

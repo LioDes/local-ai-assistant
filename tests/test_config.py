@@ -150,6 +150,19 @@ def test_unknown_key_raises(tmp_path):
         create_config(write_config(tmp_path, text))
 
 
+def test_unknown_top_level_key_raises(tmp_path):
+    text = edit(VALID_TOML, "debug = false", "debug = false\nextra_key = true")
+    with pytest.raises(ValueError, match="extra_key"):
+        create_config(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize("key", ["debug", "use_vad"])
+def test_non_bool_top_level_key_raises(tmp_path, key):
+    text = edit(VALID_TOML, f"{key} = ", f'{key} = "not_a_bool"  # ')
+    with pytest.raises(ValueError, match=f"{key} must be a boolean"):
+        create_config(write_config(tmp_path, text))
+
+
 def test_missing_required_key_raises(tmp_path):
     text = edit(VALID_TOML, 'voice = "bf_alice"\n', "")
     with pytest.raises(TypeError, match="voice"):
