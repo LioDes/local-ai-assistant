@@ -5,6 +5,7 @@ and exposed as ``TextToSpeech.fs`` for playback.
 """
 from dataclasses import dataclass
 import logging
+import re
 
 import numpy as np
 from mlx_audio.tts.utils import load_model
@@ -13,6 +14,18 @@ from mlx_audio.tts.utils import load_model
 # Kokoro language codes: a=American English, b=British English, e=Spanish,
 # f=French, h=Hindi, i=Italian, j=Japanese, p=Brazilian Portuguese, z=Mandarin.
 KOKORO_LANGUAGE_CODES = frozenset({"a", "b", "e", "f", "h", "i", "j", "p", "z"})
+
+# Character list to strip from text before synthesis
+STRIP_CHARS = {
+    # key: target of the replacement, values: list of characters to replace
+    "": ['*', '_', '`', '#', '~', '>', '<', '|', '[', ']'],
+    ", ": [" — ", "—", " – ", "–"],
+    " ": ['\n', '\r', '\t'],
+}
+
+MD_LINK_PATTERN = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+EMOJI_PATTERN = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
+BULLET_PATTERN = re.compile(r"(?m)^\s*(?:---+|\*\*\*+|-\s+)")
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +101,34 @@ class TextToSpeech:
         # The first call is slower than the next ones
         _ = self.synthesise_audio(text="Hello.")
 
+    @staticmethod
+    def _refine_sentence(text: str, strip_chars: dict[str, list[str]] | None = None) -> str:
+        """
+        Refine the input sentence by removing markdown links, emojis and bullet points.
+
+        Parameters
+        ----------
+        text : str
+            Text to refine.
+        strip_chars : dict[str, list[str]] | None
+            Dictionary of characters to replace. The values are lists of characters to strip and 
+            the keys are the characters to replace them with. If None, use STRIP_CHARS.
+
+        Returns
+        -------
+        str
+            Refined text.
+        """
+        text = MD_LINK_PATTERN.sub(r"\1", text)
+        text = EMOJI_PATTERN.sub("", text)
+        text = BULLET_PATTERN.sub("", text)
+        if strip_chars is None:
+            strip_chars = STRIP_CHARS
+        for key, strip_char_list in strip_chars.items():
+            for strip_char in strip_char_list:
+                text = text.replace(strip_char, key)
+        return " ".join(text.split())
+
     def synthesise_audio(self, text: str) -> np.ndarray:
         """Synthesise speech for the given text.
 
@@ -104,7 +145,13 @@ class TextToSpeech:
         """
         audio = []
 
-        for result in self.model.generate(text,
+        refined_text = self._refine_sentence(text)
+        
+        if not refined_text:
+            logger.debug("No audio synthesised for %r", text)
+            return np.empty((0,), dtype=np.float32)
+
+        for result in self.model.generate(refined_text,
                                           lang_code=self.language_code,
                                           voice=self.voice):
             audio.append(np.array(result.audio))
