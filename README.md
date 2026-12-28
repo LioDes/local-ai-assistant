@@ -49,10 +49,10 @@ Class and method details are in the docstrings.
 ### Framework Choice: MLX
 - MLX is used as the framework for Speech-To-Text (STT), LLM and Text-To-Speech (TTS).
 - This framework is chosen because it integrates well with Apple hardware, and is unified across these three steps of the application.
-- llama.cpp and whisper.cpp were set aside. They were more complicated to set up than MLX for fast prototyping in the view of fast prototyping.
+- llama.cpp and whisper.cpp were set aside. They were more complicated to set up than MLX for fast prototyping in the view of quickly getting a working solution.
 - Using MLX makes the solution tied to Apple Silicon for the moment, but now it has a CUDA backend on Linux. This makes the portability to Linux possible, but needs to be verified.
 
-### Abstraction of the MLX framework calls:
+### Abstraction of the MLX framework calls
 - **Reason:** In case the framework needs to be changed or added
 - One class was implemented per stage, leading to the orchestrator never calling this directly:
 ```python
@@ -107,7 +107,7 @@ audio = self.tts_handler.synthesise_audio(answer)
   - Logs (model load times, turn timings, skipped turns, warnings, and debug details with `debug = true`) go to stderr through `logging` for better readability and debugging.
 - Derived values:
   - **Why:** Each value has a single owner, thus preventing a drift in parameters.
-  - Some parameters are not configurable and come from the models or from other setting:
+  - Some parameters are not configurable and come from the models or from other settings:
     - The recording (resp. playback) sample rate is derived from Whisper (resp. Kokoro)
     - `max_rec_duration` is copied into the VAD upon initialisation
     - Derived values set in the file raise an error
@@ -117,6 +117,8 @@ audio = self.tts_handler.synthesise_audio(answer)
   - Invalid settings fail at startup, not mid-conversation
 
 ### Others
+- Symbols stripping
+  - The symbols stripping is performed in the `synthesis.py` module. With this choice, the formatted outputs are kept intact for console display and future memory logging (Obsidian, etc). The stripping is performed on the fly, before generating the audio.
 - Offline by default 
   - `HF_HUB_OFFLINE=1` by default to make sure the application does not connect to HuggingFace upon start and stays offline on runtime. This stays in the `__init__.py`, since this needs to be set before the Hugging Face libraries are imported.
   - **Limitation:** If the models are not downloaded upon installation, the application will crash and exit.
@@ -211,7 +213,7 @@ To tune the VAD thresholds and durations for your microphone and room, use the l
 uv run pytest                       # unit tests
 uv run python scripts/vad_live.py   # live VAD check on the microphone (Ctrl+C to stop)
 ```
-- The tests cover the config file loading and validation (`create_config`, `--config`, logging setup), the VAD settings validation and the VAD state machine, plus a smoke test of the TTS text front end (misaki's phonemizer and eSpeak NG), which checks that the install works offline. They need no model weights and no microphone.
+- The tests cover the config file loading and validation (`create_config`, `--config`, logging setup), TTS text refinement before synthesis (`_refine_sentence`), the VAD settings validation and the VAD state machine, plus a smoke test of the TTS text front end (misaki's phonemizer and eSpeak NG), which checks that the install works offline. They need no model weights and no microphone.
 - `scripts/vad_live.py` prints each chunk's speech probability, the state machine's state and each detected utterance. Its settings are at the top of the script.
 
 Project layout:
@@ -229,6 +231,7 @@ configs/config.toml    # default settings
 scripts/vad_live.py    # live VAD tuning
 tests/
 ├── test_config.py         # config file loading and validation
+├── test_synthesis.py      # TTS text refinement before synthesis
 ├── test_vad.py            # VAD unit tests
 └── test_tts_frontend.py   # install smoke test for the TTS text front end
 ```
@@ -239,7 +242,6 @@ tests/
 - Whole-answer TTS (no streaming yet): The assistant first generates the whole answer before generating the corresponding audio. This increases the latency (as the answer length grows) and is among the issues that will be solved in the [following release](#phase-3---the-assistant-feels-more-elaborate).
 - Potential RAM limitation: History grows without limit within a session, leading to either an application crash or exceeding Qwen's context window. Latency increases with the conversation until one of two issues occurs.
 - Limited robustness to ambient noise: Noise can still trigger a turn, especially with ambient sound (depending on the directionality and other characteristics of the microphone)
-- Symbols in the generated text are sent to the TTS module, leading to the AI assistant describing stars, asterisk, etc. This will be solved in the [next release](#phase-2---the-assistant-can-do-things) of the assistant.
 - The application is English-only at the moment, even if it is possible to switch the languages in the configurations.
 - The application has a manual start (no wake-word), making the user restart a conversation manually each time a conversation is desired.
 
@@ -253,7 +255,7 @@ Released as [v0.1.0](https://github.com/LioDes/local-ai-assistant/releases/tag/v
 
 ### Phase 2 - The assistant can do things
 - [x] Config and logging improvements (`cleanup/config-logging`): settings in a `config.toml` file and `logging` instead of `print`. Done in [#2](https://github.com/LioDes/local-ai-assistant/pull/2). A `.env` file will be included with the first tool that requires a secret.
-- [ ] Strip symbols from the generated output before TTS.
+- [x] Strip symbols from the generated output before TTS. Done in [#3](https://github.com/LioDes/local-ai-assistant/pull/3).
 - [ ] First tools calling (`feature/tool-calling`): a tool registry, parsing Qwen3's tool calls, and the call → result → answer loop, with one trivial local tool such as the time. Dedicated tests and evaluation should be added (tool choice, etc)
 - [ ] Latency instrumentation (`feature/latency-instrumentation`): time to first audio, per-stage timings and LLM tokens/s, logged per turn, so every later change is measured.
 - [ ] Evaluation suite: Run and keep an evaluation and comparison of the different LLMs (Qwen, Gemma and Mistral at ~4B) that could be used in this application and choose if Qwen should be kept or not. This should be run at this moment, because tool-calling reliability is the criterion that matters most from here on. The other steps (VAD, STT, TTS, etc) should also be evaluated at this moment.
@@ -283,7 +285,7 @@ This project was built with an AI coding assistant (Claude, through Claude Code)
 - **Generated with AI, then reviewed and edited by me (if necessary):** 
   - the Requirements, Installation, Downloading the models, Usage, Configuration, Development and License sections of this README
   - the CHANGELOG
-  - the tests (`tests/test_config.py`, `tests/test_tts_frontend.py`, `tests/test_vad.py`)
+  - the tests (`tests/test_config.py`, `tests/test_synthesis.py`, `tests/test_tts_frontend.py`, `tests/test_vad.py`)
   - parts of the logging and config code in `src/` (console output, turn timings, log calls, config error checks): code suggested by Claude, which I applied and placed in the codebase
   - the investigation of the NaN recording bug document
 - **AI as a reviewer:** code and documentation reviews, and discussing the roadmap and its trade-offs.
