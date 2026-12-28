@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logging with the `logging` module: model load times, per-turn timings (STT, LLM, TTS), skipped turns and audio stream warnings go to stderr. `debug = true` switches to debug level; third-party libraries stay at warning level.
 - The conversation is printed to stdout (`You:` and assistant lines), with a ready message and a quit message.
 - A warning when a recording is cut at `max_rec_duration`.
-- Unit tests for the config loading and validation (`tests/test_config.py`).
+- TTS text refinement (`TextToSpeech._refine_sentence`): strips Markdown formatting, unwraps `[label](url)` links, removes emojis and line-start bullets/rules, and turns em/en dashes into pauses before synthesis, while keeping the original formatting on stdout and in conversation history.
+- Unit tests for the config loading and validation (`tests/test_config.py`) and TTS text refinement (`tests/test_synthesis.py`).
 
 ### Changed
 - Settings moved from the top of `main()` to the config file.
