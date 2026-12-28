@@ -1,0 +1,31 @@
+debug = false
+use_vad = true
+
+[audio]
+channels = 1
+max_rec_duration = 60
+
+[vad]
+prob_up = 0.5
+prob_down = 0.3
+time_chunk_ms = 32
+time_up_ms = 200
+time_down_ms = 600
+time_rolling_ms = 300
+
+[stt]
+model_path = "mlx-community/whisper-large-v3-turbo"  # also tested: "mlx-community/whisper-tiny-mlx"
+language = "en"  # "auto" for automatic language detection
+# verbose: omit = silent, false = progress bar, true = also prints the decoded text
+
+[llm]
+model_path = "mlx-community/Qwen3-4B-4bit"
+max_tokens = 1024
+ai_name = "Hubert"
+thinking = false
+verbose = false  # mlx-lm: true = streams the text and prints speed/memory stats
+
+[tts]
+tts_path = "mlx-community/Kokoro-82M-bf16"
+language_code = "b"
+voice = "bf_alice"  # also tested: "bm_daniel"

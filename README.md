@@ -95,16 +95,35 @@ audio = self.tts_handler.synthesise_audio(answer)
   - Recording rate from Whisper (`SAMPLE_RATE`), playback rate from the loaded TTS model
   - Avoids hardcoded values drifting out of sync
 
+### Configuration and logging
+- Configuration file is a TOML file which includes one section per component
+  - **Reason**: This allows tuning components without changing the code, and simplifies the addition of new components or tools.
+  - **Why TOML**: It is a structured and typed format. `.env` files only hold strings and are only used for secrets, which are never committed.
+  - **Library**: `tomllib` is used because it is in the standard library, and therefore adds no extra dependencies. `Dynaconf` was also considered, but it adds extra dependencies, and solves problems this project does not have at the moment.
+- Console output and logs are separated:
+  - **Why:** both show in the terminal by default, and `2>agent.log` saves the logs while keeping the console clean, with no code change.
+  - Third-party libraries stay at WARNING so their output doesn't drown the assistant's.
+  - The conversation (`You:` and assistant lines) and the ready and quit messages are always printed to stdout.
+  - Logs (model load times, turn timings, skipped turns, warnings, and debug details with `debug = true`) go to stderr through `logging` for better readability and debugging.
+- Derived values:
+  - **Why:** Each value has a single owner, thus preventing a drift in parameters.
+  - Some parameters are not configurable and come from the models or from other setting:
+    - The recording (resp. playback) sample rate is derived from Whisper (resp. Kokoro)
+    - `max_rec_duration` is copied into the VAD upon initialisation
+    - Derived values set in the file raise an error
+- Frozen, validated config dataclasses
+  - **Why:** There is no second schema to keep in sync: the validation stays in each dataclass, and each constructor rejects unknown keys inside a section.
+  - Each section of the configuration file is unpacked straight into the frozen dataclasses
+  - Invalid settings fail at startup, not mid-conversation
+
 ### Others
 - Offline by default 
-  - `HF_HUB_OFFLINE=1` by default to make sure the application does not connect to HuggingFace upon start and stays offline on runtime.
+  - `HF_HUB_OFFLINE=1` by default to make sure the application does not connect to HuggingFace upon start and stays offline on runtime. This stays in the `__init__.py`, since this needs to be set before the Hugging Face libraries are imported.
   - **Limitation:** If the models are not downloaded upon installation, the application will crash and exit.
 - Models warmed up at startup
   - Because `mlx_whisper`, `mlx_lm` and `mlx_audio` perform a lazy init, the models are only loaded once the first inference is asked from them. This leads to a slower first iteration.
   - Once the models are loaded, the inference times are expected to stay the same.
   - Exact difference has not been measured, but will be part of the evaluation in the following version. 
-- Frozen, validated config dataclasses
-  - Invalid settings fail at startup, not mid-conversation
 
 ## Requirements
 - macOS on Apple Silicon (MLX). Tested on a MacBook Pro M5 with 16 GB of RAM on macOS 26.
@@ -132,60 +151,84 @@ uv run hf download mlx-community/Kokoro-82M-bf16
 The models go to the Hugging Face cache (`~/.cache/huggingface/hub`, or `$HF_HOME/hub` if set). Silero VAD ships inside the `silero-vad` package and needs no download.
 
 ## Usage
+Run from the repo root (see [Configuration](#configuration) for another config file):
 ```bash
 uv run run-agent
 ```
 - The models load and warm up first, which takes a few seconds; then the assistant greets you.
 - Speak whenever you like. A short pause (600 ms by default) ends your turn, and the assistant answers out loud.
 - The conversation keeps its history until you leave: say "goodbye" (or ask to stop), or press Ctrl+C.
-- Progress is printed as `[INFO]` lines; set `debug = True` to also see the transcription, the generated text and audio statistics.
 
-**Push-to-talk fallback:** with `use_vad = False`, you press Enter to start and stop each recording instead of relying on voice detection. It is kept for debugging.
+The conversation is printed to stdout, as `You:` lines and lines prefixed with the assistant's name (`ai_name` in the config). Logs go to stderr: model load times, turn timings (STT, LLM, TTS) and skipped turns, plus debug details with `debug = true`. To keep the console clean and save the logs:
+```bash
+uv run run-agent 2>agent.log
+```
+
+**Push-to-talk fallback:** with `use_vad = false` in the config file, you press Enter to start and stop each recording instead of relying on voice detection. It is kept for debugging.
 
 ## Configuration
-For now, the settings live at the top of `main()` in `src/local_ai_assistant/orchestrator.py` (they will move to a config file). Each component validates its settings at startup.
+Settings live in `configs/config.toml`. To use another file, pass its path:
+```bash
+uv run run-agent --config path/to/my_config.toml   # or -c
+```
+A relative path, including the default `configs/config.toml`, is resolved from the current directory, so run the assistant from the repo root or pass `--config`.
 
-| Setting | Default | Meaning |
+The file has two top-level keys and one section per component. Every key is required unless marked optional. The file is checked at startup: a missing section or key, an unknown key inside a section or an invalid value stops the program with an error, rather than failing mid-conversation.
+
+| Key | Set value | Meaning |
 |---|---|---|
-| `use_vad` | `True` | Voice detection (`True`) or push-to-talk with Enter (`False`) |
-| `debug` | `False` | Print intermediate results at each step |
-| `stt_path` | `mlx-community/whisper-large-v3-turbo` | Whisper model (`mlx-community/whisper-tiny-mlx` also works, faster but less accurate) |
-| `stt_language` | `"en"` | Language spoken; `None` for automatic detection |
-| `llm_path` | `mlx-community/Qwen3-4B-4bit` | Language model |
-| `ai_name` | `"Hubert"` | Assistant name, used in the system prompt |
-| `max_tokens` | `1024` | Maximum length of an answer, in tokens |
-| `enable_thinking` | `False` | Qwen3 reasoning mode |
-| `tts_path` | `mlx-community/Kokoro-82M-bf16` | Kokoro model |
-| `tts_language_code`, `tts_voice` | `"b"`, `"bf_alice"` | Kokoro language (`b` = British English) and voice; the voice must start with the language code |
-| `prob_up`, `prob_down` | `0.5`, `0.3` | VAD thresholds to enter and leave speech (hysteresis) |
+| `use_vad` | `true` | Voice detection (`true`) or push-to-talk with Enter (`false`) |
+| `debug` | `false` | Also log debug details (transcription, generated text, audio statistics) |
+| **`[audio]`** | | |
+| `channels` | `1` | Number of recording channels |
+| `max_rec_duration` | `60` | Maximum length of a turn, in seconds |
+| **`[vad]`** | | |
+| `prob_up`, `prob_down` | `0.5`, `0.3` | Speech probability thresholds to enter and leave speech (hysteresis) |
+| `time_chunk_ms` | `32` | Chunk length; must match Silero's chunk size (32 ms at 16 kHz) |
 | `time_up_ms` | `200` | Continuous speech needed to start a turn; shorter sounds are ignored |
 | `time_down_ms` | `600` | Silence that ends a turn |
-| `time_rolling_ms` | `300` | Audio kept from before the speech was detected, so the first word isn't cut |
-| `max_rec_duration` | `60` | Maximum length of a turn, in seconds |
+| `time_rolling_ms` | `300` | Audio kept from before speech was detected, so the first word isn't cut |
+| **`[stt]`** | | |
+| `model_path` | `mlx-community/whisper-large-v3-turbo` | Whisper model (`mlx-community/whisper-tiny-mlx` also works: faster, less accurate) |
+| `language` | `"en"` | Language spoken; `"auto"` or omitted for automatic detection (optional) |
+| `verbose` | omitted | Whisper output: omitted = silent, `false` = progress bar, `true` = also prints the decoded text (optional) |
+| **`[llm]`** | | |
+| `model_path` | `mlx-community/Qwen3-4B-4bit` | Language model |
+| `max_tokens` | `1024` | Maximum length of an answer, in tokens |
+| `ai_name` | `"Hubert"` | Assistant name, used in the system prompt |
+| `thinking` | `false` | Qwen3 reasoning mode |
+| `verbose` | `false` | mlx-lm output: `true` streams the text and prints speed and memory statistics |
+| **`[tts]`** | | |
+| `tts_path` | `mlx-community/Kokoro-82M-bf16` | Kokoro model |
+| `language_code`, `voice` | `"b"`, `"bf_alice"` | Kokoro language (`b` = British English) and voice; the voice must start with the language code |
 
-To tune the VAD thresholds and durations on your own microphone and room, use the live check below.
+Two values are derived rather than read from the file: the recording sample rate comes from the Whisper model, and the VAD's maximum turn length is copied from `[audio] max_rec_duration`. Setting either in the file is an error.
+
+To tune the VAD thresholds and durations for your microphone and room, use the live check below.
 
 ## Development
 ```bash
 uv run pytest                       # unit tests
 uv run python scripts/vad_live.py   # live VAD check on the microphone (Ctrl+C to stop)
 ```
-- The tests cover the VAD settings validation and the VAD state machine, plus a smoke test of the TTS text front end (misaki's phonemizer and eSpeak NG), which checks that the install works offline. They need no model weights and no microphone.
+- The tests cover the config file loading and validation (`create_config`, `--config`, logging setup), the VAD settings validation and the VAD state machine, plus a smoke test of the TTS text front end (misaki's phonemizer and eSpeak NG), which checks that the install works offline. They need no model weights and no microphone.
 - `scripts/vad_live.py` prints each chunk's speech probability, the state machine's state and each detected utterance. Its settings are at the top of the script.
 
 Project layout:
 ```
 src/local_ai_assistant/
 ├── __init__.py        # sets HF_HUB_OFFLINE=1
-├── orchestrator.py    # the conversation loop, and main() (run-agent)
+├── orchestrator.py    # the conversation loop, config loading and main() (run-agent)
 ├── llm.py             # language model and conversation history
 └── audio/
     ├── sound.py           # microphone recording and playback
     ├── vad.py             # Silero VAD and the state machine that cuts utterances
     ├── transcription.py   # speech-to-text (Whisper)
     └── synthesis.py       # text-to-speech (Kokoro)
+configs/config.toml    # default settings
 scripts/vad_live.py    # live VAD tuning
 tests/
+├── test_config.py         # config file loading and validation
 ├── test_vad.py            # VAD unit tests
 └── test_tts_frontend.py   # install smoke test for the TTS text front end
 ```
@@ -202,13 +245,14 @@ tests/
 
 ## Roadmap
 ### Phase 1 - Basic pipeline (v0.1)
+Released as [v0.1.0](https://github.com/LioDes/local-ai-assistant/releases/tag/v0.1.0).
 - [x] Minimal working version (audio recorder, Whisper, Qwen, Kokoro, audio player) for a single iteration, this ensures that the iteration works upon manual start and stop
 - [x] Conversation history, and go from a single iteration to a continuous conversation
 - [x] VAD added and the user does not need to Push-To-Talk anymore
 - [x] End of conversation spotting, the LLM detects if the user wishes to stop the conversation, and returns a stop flag to quit the program
 
 ### Phase 2 - The assistant can do things
-- [ ] Change `print` for `logging` and `config` improvements (`chore/config-logging`): use a `.env` and a `config.toml` file and `logging` instead of `print`. Tools will need config and API keys, so this comes first.
+- [x] Config and logging improvements (`cleanup/config-logging`): settings in a `config.toml` file and `logging` instead of `print`. Done in [#2](https://github.com/LioDes/local-ai-assistant/pull/2). A `.env` file will be included with the first tool that requires a secret.
 - [ ] Strip symbols from the generated output before TTS.
 - [ ] First tools calling (`feature/tool-calling`): a tool registry, parsing Qwen3's tool calls, and the call → result → answer loop, with one trivial local tool such as the time. Dedicated tests and evaluation should be added (tool choice, etc)
 - [ ] Latency instrumentation (`feature/latency-instrumentation`): time to first audio, per-stage timings and LLM tokens/s, logged per turn, so every later change is measured.
@@ -216,6 +260,7 @@ tests/
 - [ ] Obsidian memory (`feature/obsidian-memory`): The tool logs important memories in Obsidian vault and is able to read its memory and keep the previous important points across conversations.
 
 ### Phase 3 - The assistant feels more elaborate
+- [ ] Use a `.env` file to support online tools usage in this phase.
 - [ ] Streaming playback (`feature/streaming`): The audio is generated after a few sentences have been generated and before the end of the generation to lower the latency in answer generation. Designed against Qwen3's tool-call format, so tool calls are caught before speaking.
 - [ ] First online tools (`feature/online-tools`): weather and search, behind a flag and off by default.
 - [ ] Wake-word spotting (`feature/wake-word`): always listening, and a conversation starts only on the wake word, with the history reset between conversations. It stops the conversation with the stop word and returns to the state where it looks for the wake word. It builds on the VAD.
@@ -237,7 +282,9 @@ This project was built with an AI coding assistant (Claude, through Claude Code)
   - the How it works, Design notes and Roadmap sections of this README.
 - **Generated with AI, then reviewed and edited by me (if necessary):** 
   - the Requirements, Installation, Downloading the models, Usage, Configuration, Development and License sections of this README
-  - the tests (`tests/test_tts_frontend.py`, `tests/test_vad.py`)
+  - the CHANGELOG
+  - the tests (`tests/test_config.py`, `tests/test_tts_frontend.py`, `tests/test_vad.py`)
+  - parts of the logging and config code in `src/` (console output, turn timings, log calls, config error checks): code suggested by Claude, which I applied and placed in the codebase
   - the investigation of the NaN recording bug document
 - **AI as a reviewer:** code and documentation reviews, and discussing the roadmap and its trade-offs.
 

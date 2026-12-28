@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- TOML configuration file (`configs/config.toml`), chosen with `-c/--config`. It is validated at startup: a missing section or key raises an error naming the file, and unknown keys or invalid values inside a section are rejected.
+- Logging with the `logging` module: model load times, per-turn timings (STT, LLM, TTS), skipped turns and audio stream warnings go to stderr. `debug = true` switches to debug level; third-party libraries stay at warning level.
+- The conversation is printed to stdout (`You:` and assistant lines), with a ready message and a quit message.
+- A warning when a recording is cut at `max_rec_duration`.
+- Unit tests for the config loading and validation (`tests/test_config.py`).
+
+### Changed
+- Settings moved from the top of `main()` to the config file.
+- `debug` now sets the log level, instead of printing intermediate results.
+- Audio stream status is logged as a warning instead of printed to stderr.
+
 ## [0.1.0] - 2026-12-13
 
 First working version: a fully local voice assistant on macOS (Apple Silicon).
